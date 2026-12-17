@@ -1,5 +1,5 @@
 'use strict';
-importScripts('vision.js?v=20261009-11','reference-packs.js?v=20261009-11','detail-index.js?v=20261009-11');
+importScripts('vision.js?v=20261217-24','reference-packs.js?v=20261009-11','detail-index.js?v=20261009-11');
 const JAPANESE_TEST=typeof location!=='undefined'&&new URLSearchParams(location.search).get('jp')==='20261010',JP_ROOT=JAPANESE_TEST?'data/japanese-test/':'data/';
 const DATA_VERSION=JAPANESE_TEST?'20261010-jp3':'20261009-11',packedReferences=new Map(),packedLoads=new Map(),packedSizes=new Map();let referencePacks=new Map(),packedBytes=0;
 let preparedRecovered=new Set();
@@ -15,8 +15,36 @@ const dbPromise=new Promise(resolve=>{
 async function cacheGet(key){if(JAPANESE_TEST&&lang==='ja')key='japanese-test:'+key;const db=await dbPromise;if(!db)return null;return new Promise(resolve=>{try{const r=db.transaction('packs').objectStore('packs').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>resolve(null);}catch{resolve(null);}});}
 async function cachePut(key,value){if(JAPANESE_TEST&&lang==='ja')key='japanese-test:'+key;const db=await dbPromise;if(!db)return;return new Promise(resolve=>{try{const tx=db.transaction('packs','readwrite');tx.objectStore('packs').put(value,key);tx.oncomplete=tx.onerror=tx.onabort=()=>resolve();}catch{resolve();}});}
 async function getJSON(url){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000);try{const r=await fetch(url,{signal:controller.signal});if(!r.ok)throw Error('Chargement impossible ('+r.status+').');return await r.json();}finally{clearTimeout(timer);}}
-function summary(){return {count:entries.length,sets:sets.map(s=>({...s,indexed:entries.filter(c=>c.setId===s.id).length,prepared:entries.filter(c=>c.setId===s.id&&(c.orb||c.referencePack&&preparedRecovered.has(c.referencePack))).length})),lang};}
-function addEntries(items){const seen=new Map(entries.map(c=>[c.id,c]));for(const e of items){if(seen.has(e.id)){if(e.orb)Object.assign(seen.get(e.id),{...e,v:Int8Array.from(e.v)});}else{e.v=Int8Array.from(e.v);entries.push(e);seen.set(e.id,e);}}}
+// Keep lookups in the same order as entries so ties and variant checks are unchanged.
+let lookups=null;
+function catalogLookups(){
+ if(lookups)return lookups;
+ const positions=new Map(),byName=new Map(),unindexed=new Map(),legacy=[];
+ for(let i=0;i<entries.length;i++){
+  const e=entries[i];
+  positions.set(e.id,i);
+  if(!byName.has(e.name))byName.set(e.name,[]);
+  byName.get(e.name).push({e,i});
+  if(!e.referencePack)legacy.push({index:i,v:e.v});
+ }
+ for(const c of allCards){
+  if(positions.has(c.id))continue;
+  if(!unindexed.has(c.name))unindexed.set(c.name,[]);
+  unindexed.get(c.name).push(c);
+ }
+ return lookups={positions,byName,unindexed,legacy};
+}
+function summary(){
+ const counts=new Map(sets.map(s=>[s.id,{indexed:0,prepared:0}]));
+ for(const c of entries){
+  const n=counts.get(c.setId);
+  if(!n)continue;
+  n.indexed++;
+  if(c.orb||c.referencePack&&preparedRecovered.has(c.referencePack))n.prepared++;
+ }
+ return {count:entries.length,sets:sets.map(s=>({...s,...counts.get(s.id)})),lang};
+}
+function addEntries(items){lookups=null;const seen=new Map(entries.map(c=>[c.id,c]));for(const e of items){if(seen.has(e.id)){if(e.orb)Object.assign(seen.get(e.id),{...e,v:Int8Array.from(e.v)});}else{e.v=Int8Array.from(e.v);entries.push(e);seen.set(e.id,e);}}}
 function fromBase64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0));}
 function toBase64(bytes){let s='';for(let i=0;i<bytes.length;i++)s+=String.fromCharCode(bytes[i]);return btoa(s);}
 async function referenceFeatures(entry,enhance=false){
@@ -70,12 +98,14 @@ async function loadDetailIndex(){
  try{return await detailLoad;}catch{return null;}
 }
 async function init(data){
- lang=data.lang||'fr';entries=[];featuresCache.clear();packedReferences.clear();packedLoads.clear();packedSizes.clear();packedBytes=0;gate.reset();located=null;lastLocate=-Infinity;
+ lookups=null;lang=data.lang||'fr';entries=[];featuresCache.clear();packedReferences.clear();packedLoads.clear();packedSizes.clear();packedBytes=0;gate.reset();located=null;lastLocate=-Infinity;
  detailSpec=null;detailIndex=null;detailLoad=null;
- const [catalog,allSets,manifest]=await Promise.all([getJSON((lang==='ja'?JP_ROOT+'catalog-ja.json':'data/catalog.json')+'?v='+DATA_VERSION),getJSON(lang==='ja'?JP_ROOT+'sets-ja.json':'data/sets.json'),getJSON('data/manifest.json')]);
+ postMessage({type:'progress',text:'Chargement du catalogue et de l’index '+lang.toUpperCase()+'…'});
+ const [[catalog,allSets,manifest],[global,blob,recovered,details]]=await Promise.all([
+  Promise.all([getJSON((lang==='ja'?JP_ROOT+'catalog-ja.json':'data/catalog.json')+'?v='+DATA_VERSION),getJSON(lang==='ja'?JP_ROOT+'sets-ja.json':'data/sets.json'),getJSON('data/manifest.json')]),
+  Promise.all([getJSON((lang==='ja'?JP_ROOT:'data/')+'vectors-'+lang+'.json?v='+DATA_VERSION),fetchBytes((lang==='ja'?JP_ROOT:'data/')+'vectors-'+lang+'.bin?v='+DATA_VERSION),getJSON((lang==='ja'?JP_ROOT:'data/')+'recovered-references.json?v='+DATA_VERSION),getJSON((lang==='ja'?JP_ROOT:'data/')+'detail-index.json?v='+DATA_VERSION)])
+ ]);
  allCards=lang==='ja'?catalog:catalog[lang];sets=lang==='ja'?allSets:allSets[lang];
- postMessage({type:'progress',text:'Chargement de l’index visuel '+lang.toUpperCase()+'…'});
- const [global,blob,recovered,details]=await Promise.all([getJSON((lang==='ja'?JP_ROOT:'data/')+'vectors-'+lang+'.json?v='+DATA_VERSION),fetchBytes((lang==='ja'?JP_ROOT:'data/')+'vectors-'+lang+'.bin?v='+DATA_VERSION),getJSON((lang==='ja'?JP_ROOT:'data/')+'recovered-references.json?v='+DATA_VERSION),getJSON((lang==='ja'?JP_ROOT:'data/')+'detail-index.json?v='+DATA_VERSION)]);
  referencePacks=new Map(recovered.packs.filter(p=>p.lang===lang).map(p=>[p.key,p]));
  preparedRecovered=new Set((await cacheGet('prepared-recovered:'+lang+':'+DATA_VERSION)||[]).filter(key=>referencePacks.has(key)));
  detailSpec=details.packs.find(p=>p.lang===lang)||null;
@@ -106,13 +136,13 @@ async function locateCard(src,enhance=false,normalScene=null){
  if(enhance){
   const extra=[],regional=[],index=await loadDetailIndex();
   if(index){const queries=normalScene?[normalScene,scene]:[scene];for(const s of samples){const roi=src.roi(new engine.Rect(s.rect.x,s.rect.y,s.rect.width,s.rect.height));try{queries.push(V.features(engine,roi));if(JAPANESE_TEST&&lang==='ja')queries.push(V.features(engine,roi,false,true));}finally{roi.delete();}}
-   const nominated=ScannerDetailIndex.rank(index,queries,JAPANESE_TEST&&lang==='ja'?32:3),positions=new Map(entries.map((e,i)=>[e.id,i]));for(const item of nominated){const i=positions.get(item.id);if(i!==undefined)extra.push({index:i,distance:Math.min(...samples.map(s=>V.vectorDistance(s.v,entries[i].v)))});}
+   const nominated=ScannerDetailIndex.rank(index,queries,JAPANESE_TEST&&lang==='ja'?32:3),positions=catalogLookups().positions;for(const item of nominated){const i=positions.get(item.id);if(i!==undefined)extra.push({index:i,distance:Math.min(...samples.map(s=>V.vectorDistance(s.v,entries[i].v)))});}
   }
   // Separate regional retrieval avoids eliminating a good card because another
   // window contains a neighbouring card or the black binder fabric.
   for(const s of samples.filter(s=>s.additional))for(const candidate of V.rankVectors([s.v],entries,4))if(!regional.some(e=>e.index===candidate.index))regional.push(candidate);
   const mixed=[];for(let i=0;i<Math.max(extra.length,Math.min(4,regional.length));i++)for(const candidate of [extra[i],regional[i<4?i:-1]])if(candidate&&!mixed.some(e=>e.index===candidate.index))mixed.push(candidate);
-  const legacy=entries.map((e,index)=>({...e,index})).filter(e=>!e.referencePack);
+  const legacy=catalogLookups().legacy;
   const baseline=V.rankVectors(samples.filter(s=>!s.additional).map(s=>s.v),legacy,40).map(s=>({...s,index:legacy[s.index].index}));
   shortlist=[...mixed.map(s=>({...s,detail:true})),...baseline.filter(s=>!mixed.some(e=>e.index===s.index))];
  }
@@ -182,12 +212,12 @@ async function analyse(data){
   const upright=V.descriptor(engine,card);rotated=new engine.Mat();engine.rotate(card,rotated,engine.ROTATE_180);const inverted=V.descriptor(engine,rotated);
   let shortlist=V.rankVectors([upright,inverted],entries,16);
   const query=V.features(engine,card);
-  if(!detailed&&!located){const index=await loadDetailIndex();if(index){const positions=new Map(entries.map((e,i)=>[e.id,i]));for(const candidate of ScannerDetailIndex.rank(index,[query],8)){const i=positions.get(candidate.id);if(i!==undefined&&!shortlist.some(s=>s.index===i))shortlist.push({index:i,distance:Math.min(V.vectorDistance(upright,entries[i].v),V.vectorDistance(inverted,entries[i].v))});}}}
-  const locatedIndex=entries.findIndex(e=>e.id===(detailed?.id||located?.id));
+  if(!detailed&&!located){const index=await loadDetailIndex();if(index){const positions=catalogLookups().positions;for(const candidate of ScannerDetailIndex.rank(index,[query],8)){const i=positions.get(candidate.id);if(i!==undefined&&!shortlist.some(s=>s.index===i))shortlist.push({index:i,distance:Math.min(V.vectorDistance(upright,entries[i].v),V.vectorDistance(inverted,entries[i].v))});}}}
+  const locatedIndex=catalogLookups().positions.get(detailed?.id||located?.id)??-1;
   if(locatedIndex>=0&&!shortlist.some(s=>s.index===locatedIndex))shortlist.push({index:locatedIndex,distance:Math.min(V.vectorDistance(upright,entries[locatedIndex].v),V.vectorDistance(inverted,entries[locatedIndex].v))});
   const top=entries[shortlist[0]?.index];if(!top)return {kind:'reject',reason:'Prépare au moins une extension dans le catalogue visuel.',candidates:[]};
   // Include same-name/number printings even if the artwork shortlist missed them.
-  const siblings=entries.map((e,i)=>({e,i})).filter(({e})=>e.name===top.name&&(V.normaliseNumber(e.localId)===V.normaliseNumber(top.localId)||JAPANESE_TEST&&lang==='ja'&&V.vectorDistance(e.v,top.v)<.12));
+  const siblings=catalogLookups().byName.get(top.name).filter(({e})=>(V.normaliseNumber(e.localId)===V.normaliseNumber(top.localId)||JAPANESE_TEST&&lang==='ja'&&V.vectorDistance(e.v,top.v)<.12));
   for(const {e,i} of siblings)if(!shortlist.some(s=>s.index===i))shortlist.push({index:i,distance:Math.min(V.vectorDistance(upright,e.v),V.vectorDistance(inverted,e.v))});
   const ranks=[];let unavailable=0;
   // At most 16 normal candidates plus explicit reprints; three reference downloads at a time.
@@ -213,11 +243,11 @@ async function analyse(data){
   }
   ranks.sort((a,b)=>b.evidence-a.evidence||a.distance-b.distance);
   if(!ranks.length)return {kind:'reject',reason:'Les références ne sont pas accessibles. Vérifie ta connexion pour ce premier scan ; les références déjà préparées restent locales.',candidates:[],unavailable,ms:Math.round(performance.now()-t)};
-  const winner=ranks[0];const indexedIds=new Set(entries.map(e=>e.id));const missing=allCards.filter(c=>c.name===winner?.name&&V.normaliseNumber(c.localId)===V.normaliseNumber(winner.localId)&&!indexedIds.has(c.id));
+  const winner=ranks[0];const missing=(catalogLookups().unindexed.get(winner?.name)||[]).filter(c=>V.normaliseNumber(c.localId)===V.normaliseNumber(winner.localId));
   // JP TEST: close same-name printings may reuse artwork with a different number.
   // Nominate and expose those editions; a colour descriptor cannot resolve them.
-  const winnerEntry=entries.find(e=>e.id===winner.id);
-  const variantRivals=entries.filter(e=>e.id!==winner.id&&e.name===winner.name&&(V.normaliseNumber(e.localId)===V.normaliseNumber(winner.localId)||JAPANESE_TEST&&lang==='ja'&&V.vectorDistance(e.v,winnerEntry.v)<.12));
+  const winnerEntry=entries[catalogLookups().positions.get(winner.id)];
+  const variantRivals=catalogLookups().byName.get(winner.name).map(({e})=>e).filter(e=>e.id!==winner.id&&(V.normaliseNumber(e.localId)===V.normaliseNumber(winner.localId)||JAPANESE_TEST&&lang==='ja'&&V.vectorDistance(e.v,winnerEntry.v)<.12));
   const kind=V.decision(ranks,missing.length>0||unavailable>0||variantRivals.length>0||winner.referenceLang&&winner.referenceLang!==lang);
   const candidates=ranks.filter((r,i)=>i===0||r.inliers>=8&&r.coverage>=.06).slice(0,3);
   for(const rival of variantRivals){if(!candidates.some(c=>c.id===rival.id)&&candidates.length<5)candidates.push(ranks.find(r=>r.id===rival.id)||{...publicEntry(rival),unverified:true});}

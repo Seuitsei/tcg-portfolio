@@ -33,7 +33,19 @@ function descriptor(cv,rgba){
 function distance(a,b,start=0,end=216){let s=0;for(let i=start;i<end;i++)s+=Math.abs(a[i]-b[i]);return s/(end-start)/31;}
 function vectorDistance(a,b){return .55*distance(a,b,0,108)+.45*distance(a,b,108,216);}
 function rankVectors(queries,entries,limit=16){
- return entries.map((entry,index)=>({index,distance:Math.min(...queries.map(q=>vectorDistance(q,entry.v)))})).sort((a,b)=>a.distance-b.distance).slice(0,limit);
+ // Only 4–40 hits are normally requested. Preserve catalog order for equal distances.
+ const best=[];
+ if(limit<=0)return best;
+ for(let index=0;index<entries.length;index++){
+  let d=Infinity;
+  for(let i=0;i<queries.length;i++)d=Math.min(d,vectorDistance(queries[i],entries[index].v));
+  if(best.length===limit&&d>=best[limit-1].distance)continue;
+  let pos=best.length;
+  while(pos&&d<best[pos-1].distance)pos--;
+  best.splice(pos,0,{index,distance:d});
+  if(best.length>limit)best.pop();
+ }
+ return best;
 }
 function detect(cv,source){
  const scale=Math.min(1,480/source.cols,640/source.rows),small=new cv.Mat(),gray=new cv.Mat(),blur=new cv.Mat(),edges=new cv.Mat();

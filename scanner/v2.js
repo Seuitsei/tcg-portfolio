@@ -14,6 +14,88 @@ function pending(active){
 }
 cancel.onclick=()=>abortRequest?.();
 
+
+// The coverage file is a lightweight snapshot. No camera or index download is needed to browse it.
+const library=$('#library'),prepare=$('#prepare'),info=$('#preparation'),filter=$('#filter');
+let coverage,preloading=false;
+const countLabel=n=>n.toLocaleString('fr-FR');
+const fold=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+function showSets(){
+  const data=coverage?.[lang.value];
+  if(!data)return;
+  const list=$('#extensions'),term=fold(filter.value);
+  const rows=data.sets.filter(s=>fold(s.id+' '+(s.name||'')).includes(term));
+  list.replaceChildren();
+  $('#matches').textContent=rows.length?rows.length+' extension'+(rows.length===1?'':'s')+' · indexées / fiches':'Aucune extension trouvée';
+  for(const s of rows){
+    const row=document.createElement('article'),label=document.createElement('div');
+    const code=document.createElement('small'),ratio=document.createElement('strong');
+    label.textContent=s.name||s.id;
+    code.textContent=s.id+(s.indexed===0?' · indisponible':s.indexed<s.total?' · partielle':'');
+    label.append(code);
+    ratio.textContent=s.indexed+' / '+s.total;
+    if(s.indexed===s.total)ratio.style.color='var(--accent)';
+    row.append(label,ratio);
+    list.append(row);
+  }
+  list.scrollTop=0;
+}
+function prepareLabel(){
+  const ready=!preloading&&!!engine&&language===lang.value;
+  prepare.disabled=ready;
+  prepare.textContent=preloading?'Annuler la préparation':ready?'Scanner prêt':'Préparer le scanner';
+  prepare.setAttribute('aria-pressed',String(preloading));
+  if(ready)info.textContent='Scanner prêt pour cette langue. Certaines images peuvent encore nécessiter une connexion.';
+}
+async function openLibrary(){
+  if(busy||opening)return;
+  disarm();
+  const key=lang.value;
+  $('#library-title').textContent='Catalogue · '+({fr:'FR',ja:'JP',en:'EN'})[key];
+  filter.value='';
+  $('#extensions').replaceChildren();
+  $('#matches').textContent='';
+  $('#stats').textContent='Chargement des extensions…';
+  info.textContent='Prépare le premier scan maintenant. Téléchargement potentiellement volumineux, Wi-Fi conseillé.';
+  prepareLabel();
+  library.showModal();
+  try{
+    if(!coverage){
+      const response=await fetch('scanner/coverage.json?v=2.4');
+      if(!response.ok)throw Error();
+      coverage=await response.json();
+    }
+    if(!library.open||key!==lang.value)return;
+    const data=coverage[key];
+    $('#stats').textContent=countLabel(data.indexed)+' cartes indexées sur '+countLabel(data.total)+' fiches dans la base fournie.';
+    showSets();
+  }catch{
+    if(library.open&&key===lang.value)$('#stats').textContent='Liste indisponible. Tu peux toujours préparer le scanner.';
+  }
+}
+async function warmUp(){
+  if(preloading){abortRequest?.();return}
+  preloading=true;
+  prepareLabel();
+  info.textContent='Préparation du scanner…';
+  try{
+    await prepareEngine();
+  }catch(error){
+    info.textContent=error.name==='AbortError'?'Préparation annulée.':'Préparation interrompue. Vérifie ta connexion et réessaie.';
+  }finally{
+    preloading=false;
+    prepareLabel();
+    status.textContent=idleStatus;
+  }
+}
+if(library){
+  $('#catalog').onclick=openLibrary;
+  filter.oninput=showSets;
+  prepare.onclick=warmUp;
+  $('#done').onclick=()=>library.close();
+  library.onclose=()=>{if(preloading)abortRequest?.()};
+}
+
 // Auto is armed for one card. Manual scans always take priority.
 const auto=$('#auto')||document.createElement('button');
 let lastObserved=0;
@@ -113,6 +195,7 @@ async function checkPreview(token,sequence){
 }
 
 function controls(){
+  if(library)$('#catalog').disabled=busy||opening;
   auto.disabled=busy||!track;
   start.hidden=!!stream||busy;
   start.disabled=opening;
@@ -254,7 +337,7 @@ function request(type,data,transfer=[]){
     worker.onmessageerror=()=>fail("Réponse du moteur illisible.");
     worker.onerror=()=>fail('Moteur indisponible. Réessaie en ligne.');
     worker.onmessage=({data:m})=>{
-      if(m.type==='progress'){status.textContent=m.text;return}
+      if(m.type==='progress'){(preloading?info:status).textContent=m.text;return}
       if(m.id!==id||m.type==='locating')return;
       if(m.type==='error'){fail(m.error);return}
       done();
@@ -280,9 +363,10 @@ function freeze(source,area){
 async function prepareEngine(){
   if(!engine||language!==lang.value){
     engine?.terminate();
-    engine=new Worker('scanner/worker.js?jp=20261010');
+    engine=null;
+    engine=new Worker('scanner/worker.js?jp=20261010&v=2.4');
     language=lang.value;
-    if(!armed)hint.textContent='Préparation du catalogue…';
+    if(!armed&&!preloading)hint.textContent='Préparation du catalogue…';
     status.textContent='Chargement des références…';
     await request('init',{lang:language});
   }
@@ -400,7 +484,7 @@ function startPreview(){
   const ctx=sample.getContext('2d',{willReadFrequently:true});
   previousAdvice=null;
   previewTimer=setInterval(()=>{
-    if(busy||!track||document.hidden||video.readyState<2){adviceCount=0;if(armed)clearSequence();return}
+    if(library?.open||busy||!track||document.hidden||video.readyState<2){adviceCount=0;if(armed)clearSequence();return}
     try{
       const box=guide.getBoundingClientRect();
       const {x,y}=mapping(video.videoWidth,video.videoHeight,video.getBoundingClientRect());

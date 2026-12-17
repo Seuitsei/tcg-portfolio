@@ -80,7 +80,7 @@ go.onclick=async()=>{
  draw(0);state.textContent='Préparation du moteur…';
  let ok=0,wrong=0,skipped=0,photo;
  try{
-  job.worker=new Worker('scanner/worker.js?jp=20261010&v=2.4');
+  job.worker=new Worker('scanner/worker.js?jp=20261010&v=2.7');
   const summary=await request(job,'init',{lang:lang.value});
   $('#result').textContent=summary.count+' entrées · référence '+expected;
   for(let mode=0;mode<tests.length;mode++){

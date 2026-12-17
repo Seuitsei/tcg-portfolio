@@ -11,8 +11,14 @@
    if(!length||offset+length+n*36>bytes.length)throw Error('Pack de références incomplet.');
    const id=decoder.decode(bytes.subarray(offset,offset+length));offset+=length;
    if(Object.hasOwn(rows,id)||id==='__proto__')throw Error('Référence dupliquée.');
-   const points=Array.from({length:n},(_,j)=>({x:view.getUint16(offset+j*4,true)/16,y:view.getUint16(offset+j*4+2,true)/16}));offset+=n*4;
-   rows[id]={width:252,height:352,points,bytes:bytes.subarray(offset,offset+n*32)};offset+=n*32;
+   // Validate every row now, but materialize keypoints only for candidates we verify.
+   const start=offset;offset+=n*36;
+   Object.defineProperty(rows,id,{enumerable:true,configurable:true,get(){
+    const points=Array.from({length:n},(_,j)=>({x:view.getUint16(start+j*4,true)/16,y:view.getUint16(start+j*4+2,true)/16}));
+    const row={width:252,height:352,points,bytes:bytes.subarray(start+n*4,start+n*36)};
+    Object.defineProperty(rows,id,{enumerable:true,configurable:true,writable:true,value:row});
+    return row;
+   }});
   }
   if(offset!==bytes.length)throw Error('Pack de références incohérent.');
   return rows;

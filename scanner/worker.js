@@ -1,5 +1,5 @@
 'use strict';
-importScripts('vision.js?v=20261217-24','reference-packs.js?v=20261009-11','detail-index.js?v=20261009-11');
+importScripts('vision.js?v=20261217-24','reference-packs.js?v=20261217-27','detail-index.js?v=20261009-11');
 const JAPANESE_TEST=typeof location!=='undefined'&&new URLSearchParams(location.search).get('jp')==='20261010',JP_ROOT=JAPANESE_TEST?'data/japanese-test/':'data/';
 const DATA_VERSION=JAPANESE_TEST?'20261010-jp3':'20261009-11',packedReferences=new Map(),packedLoads=new Map(),packedSizes=new Map();let referencePacks=new Map(),packedBytes=0;
 let preparedRecovered=new Set();
@@ -132,10 +132,10 @@ function localisationFeatures(f){
 async function locateCard(src,enhance=false,normalScene=null){
  const compact=f=>Math.max(src.cols,src.rows)>900?localisationFeatures(f):f;
  const scene=compact(V.features(engine,src,true,enhance));if(scene.points.length<40)return null;
- const samples=V.sceneSamples(engine,src,enhance);let shortlist=V.rankVectors(samples.filter(s=>!s.additional).map(s=>s.v),entries,enhance?40:16),best=null;
+ const samples=V.sceneSamples(engine,src,enhance);let shortlist=enhance?[]:V.rankVectors(samples.filter(s=>!s.additional).map(s=>s.v),entries,16),best=null;
  if(enhance){
   const extra=[],regional=[],index=await loadDetailIndex();
-  if(index){const queries=normalScene?[normalScene,scene]:[scene];for(const s of samples){const roi=src.roi(new engine.Rect(s.rect.x,s.rect.y,s.rect.width,s.rect.height));try{queries.push(V.features(engine,roi));if(JAPANESE_TEST&&lang==='ja')queries.push(V.features(engine,roi,false,true));}finally{roi.delete();}}
+  if(index){const queries=normalScene?[normalScene,scene]:[scene];for(const s of samples){const roi=src.roi(new engine.Rect(s.rect.x,s.rect.y,s.rect.width,s.rect.height));try{queries.push(V.features(engine,roi));if(JAPANESE_TEST&&lang==='ja'){const detailed=V.features(engine,roi,false,true);queries.push(detailed);s.features=compact(detailed);}}finally{roi.delete();}}
    const nominated=ScannerDetailIndex.rank(index,queries,JAPANESE_TEST&&lang==='ja'?32:3),positions=catalogLookups().positions;for(const item of nominated){const i=positions.get(item.id);if(i!==undefined)extra.push({index:i,distance:Math.min(...samples.map(s=>V.vectorDistance(s.v,entries[i].v)))});}
   }
   // Separate regional retrieval avoids eliminating a good card because another
@@ -193,7 +193,20 @@ async function frame(data){
 }
 let activeAnalysis=null;
 function checkAnalysis(){if(activeAnalysis?.cancelled)throw Error('CANCELLED: preview interrupted for manual capture');}
-async function analysisCheckpoint(){if(activeAnalysis){await new Promise(resolve=>setTimeout(resolve,0));checkAnalysis();}}
+// Yield to queued cancellation messages without accumulating nested timer delays.
+let channel;
+async function analysisCheckpoint(){
+ if(!activeAnalysis)return;
+ checkAnalysis();
+ if(typeof MessageChannel==='function'){
+  channel??=new MessageChannel();
+  await new Promise(resolve=>{
+   channel.port1.onmessage=()=>{channel.port1.onmessage=null;resolve()};
+   channel.port2.postMessage(null);
+  });
+ }else await new Promise(resolve=>setTimeout(resolve,0));
+ checkAnalysis();
+}
 async function analyse(data){
  await analysisCheckpoint();
  // Fresh evidence for previews and still verification; never reuse a located identity.

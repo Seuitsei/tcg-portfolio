@@ -420,7 +420,7 @@ async function prepareEngine(){
   if(!engine||language!==lang.value){
     engine?.terminate();
     engine=null;
-    engine=new Worker('scanner/worker.js?jp=20261010&v=2.4');
+    engine=new Worker('scanner/worker.js?jp=20261010&v=2.7');
     language=lang.value;
     if(!armed&&!preloading)hint.textContent='Préparation du catalogue…';
     status.textContent='Chargement des références…';
@@ -450,7 +450,7 @@ async function scan(){
   if(result.kind!=='reject'&&result.preview?.data&&result.candidates?.length){
     const compare=document.createElement('button');
     compare.className='compare-action';
-    compare.textContent=result.candidates.length>1?'Comparer les éditions ('+result.candidates.length+')':'Comparer avec ma photo';
+    compare.textContent=result.candidates.length>1?'Comparer les cartes ('+result.candidates.length+')':'Comparer avec ma photo';
     compare.onclick=async()=>{
       try{
         const {compareCards}=await import('./compare.js?v=1');

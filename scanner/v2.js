@@ -100,7 +100,7 @@ if(library){
 const auto=$('#auto')||document.createElement('button');
 let lastObserved=0;
 let armed=false,epoch=0,motion=0,anchor,steady=0,lastTime=-1;
-let expected='',confirmed=0,misses=0,checking=false,checkId='';
+let expected='',confirmed=0,misses=0,ambiguous=0,checking=false,checkId='';
 function clearSequence(){
   motion++;
   anchor=null;
@@ -121,7 +121,7 @@ auto.onclick=()=>{
   if(!track||busy)return;
   armed=true;
   epoch++;
-  misses=0;
+  misses=ambiguous=0;
   lastTime=-1;
   clearSequence();
   auto.setAttribute('aria-pressed','true');
@@ -181,10 +181,14 @@ async function checkPreview(token,sequence){
     const id=strongId(result);
     if(!id||(expected&&expected!==id)){
       clearSequence();
-      if(++misses>=5)disarm('Auto en pause · essaie le bouton manuel');
-      else status.textContent='Auto · carte incertaine, ajuste le cadrage';
+      const variants=result.kind==='candidates'&&result.candidates?.length>1;
+      ambiguous=variants?ambiguous+1:0;
+      if(ambiguous>=2)disarm('Plusieurs résultats · appuie sur le déclencheur pour comparer');
+      else if(++misses>=5)disarm('Auto en pause · essaie le bouton manuel');
+      else status.textContent=variants?'Auto · plusieurs résultats possibles':'Auto · carte incertaine, ajuste le cadrage';
       return;
     }
+    ambiguous=0;
     expected=id;
     if(++confirmed<3)return;
     // Wait for a new frame and check motion once more before the burst.
@@ -391,7 +395,19 @@ async function scan(){
   $('#detail').textContent=[result.reason,elapsed+' ms hors initialisation',language==='ja'?'Catalogue japonais partiel':''].filter(Boolean).join(' · ');
   const list=$('#list');
   list.replaceChildren();
-  if(result.kind!=='reject')for(const c of (result.candidates||[]).slice(0,3)){
+  if(result.kind!=='reject'&&result.preview?.data&&result.candidates?.length){
+    const compare=document.createElement('button');
+    compare.className='compare-action';
+    compare.textContent=result.candidates.length>1?'Comparer les éditions ('+result.candidates.length+')':'Comparer avec ma photo';
+    compare.onclick=async()=>{
+      try{
+        const {compareCards}=await import('./compare.js?v=1');
+        if(dialog.open&&compare.isConnected)compareCards(result.preview,result.candidates);
+      }catch{compare.textContent='Comparaison indisponible · réessayer'}
+    };
+    list.append(compare);
+  }
+  if(result.kind!=='reject')for(const c of (result.candidates||[])){
     const row=document.createElement('article');
     if(c.image){
       const img=new Image();
@@ -429,6 +445,7 @@ async function analyseStill(){
   dialog.showModal();
 }
 function reset(){
+  $('#list').replaceChildren();
   checkId='';
   busy=false;
   still.hidden=true;

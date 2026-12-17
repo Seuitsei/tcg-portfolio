@@ -109,6 +109,18 @@ go.onclick=async()=>{
    if(key==='ok')ok++;
    if(key==='wrong')wrong++;
    line(mode,key==='ok',label,[result.candidates?.[0]?.id,Math.round(performance.now()-start)+' ms',result.reason].filter(Boolean).join(' · '));
+   if(result.preview?.data&&result.candidates?.length){
+    const button=document.createElement('button');
+    button.className='compare-action';
+    button.textContent='Comparer les images';
+    button.onclick=async()=>{
+     try{
+      const {compareCards}=await import('./compare.js?v=1');
+      if(button.isConnected)compareCards(result.preview,result.candidates);
+     }catch{button.textContent='Comparaison indisponible · réessayer'}
+    };
+    $('#rows').lastElementChild.append(button);
+   }
    bar.value=mode+1;
   }
   state.textContent=job.stopped?'Tests arrêtés':skipped?'Tests incomplets':'Tests terminés';

@@ -71,6 +71,14 @@ async function ready(){
   if(stop==='#lang')f.$(stop).onchange();else f.$(stop).onclick();
   await f.answer('A');assert.equal(f.count(),0);assert.equal(f.$('#auto')['aria-pressed'],'false');
  }
+ const ambiguous=await ready();
+ const multiple={kind:'candidates',candidates:[{id:'A'},{id:'B'}]};
+ await ambiguous.answer('A',multiple);
+ for(let i=0;i<3;i++)await ambiguous.frame();
+ await ambiguous.answer('A',multiple);
+ assert.equal(ambiguous.$('#auto')['aria-pressed'],'false');
+ assert.match(ambiguous.$('#status').textContent,/comparer/);
+ assert.equal(ambiguous.calls.length,2);
  const f=await ready();
  f.$('#snap').onclick();await tick();await f.answer('A');await f.answer('B');
  assert.equal(f.calls[1].manual,true);

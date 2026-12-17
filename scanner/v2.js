@@ -5,7 +5,14 @@ const video=$('video'), still=$('#still'), guide=$('#guide'), tools=$('.tools');
 const start=$('#start'), snap=$('#snap'), stop=$('#stop'), torch=$('#torch');
 const lang=$('#lang'), hint=$('#hint'), status=$('#status'), dialog=$('dialog');
 let stream, track, session=0, busy=false, opening=false, focusTimer;
-let engine, language, seq=0;
+const cancel=$('#cancel'),retry=$('#retry'),idleStatus=status.textContent;
+let engine, language, seq=0, abortRequest, retrying=false;
+function pending(active){
+  cancel.hidden=!active;
+  snap.hidden=active;
+  $('#view').setAttribute('aria-busy',String(active));
+}
+cancel.onclick=()=>abortRequest?.();
 
 function controls(){
   start.hidden=!!stream||busy;
@@ -13,6 +20,7 @@ function controls(){
   stop.disabled=!stream;
   snap.disabled=busy||!track||video.readyState<2;
   lang.disabled=$('#album').disabled=busy||opening;
+  $('#grid').disabled=busy;
   torch.disabled=busy||!track?.getCapabilities?.().torch;
   tools.hidden=busy||!track||!tools.childElementCount;
 }
@@ -25,7 +33,7 @@ function closeCamera(){
   torch.setAttribute('aria-pressed','false');
   tools.replaceChildren();
   $('#reticle').hidden=true;
-  hint.textContent='Une seule carte, bien éclairée';
+  if(!busy)hint.textContent='Une seule carte, bien éclairée';
   controls();
 }
 window.addEventListener('pagehide',closeCamera);
@@ -126,24 +134,32 @@ function request(type,data,transfer=[]){
   const id=++seq,worker=engine;
   return new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>fail('Délai dépassé. Vérifie ta connexion.'),type==='init'?180000:60000);
-    function fail(message){
+    abortRequest=()=>fail('Analyse annulée.',true);
+    function done(){
       clearTimeout(timer);
+      worker.onmessage=worker.onerror=worker.onmessageerror=null;
+      abortRequest=null;
+    }
+    function fail(message,cancelled=false){
+      done();
       worker.terminate();
       engine=null;
-      reject(Error(message));
+      reject(cancelled?new DOMException(message,'AbortError'):Error(message));
     }
+    worker.onmessageerror=()=>fail("Réponse du moteur illisible.");
     worker.onerror=()=>fail('Moteur indisponible. Réessaie en ligne.');
     worker.onmessage=({data:m})=>{
       if(m.type==='progress'){status.textContent=m.text;return}
       if(m.id!==id||m.type==='locating')return;
       if(m.type==='error'){fail(m.error);return}
-      clearTimeout(timer);
+      done();
       resolve(m.result);
     };
-    worker.postMessage({id,type,...data},transfer);
+    try{worker.postMessage({id,type,...data},transfer)}
+    catch{fail('Impossible de transmettre la photo au moteur.')}
   });
 }
-async function scan(source,area){
+function freeze(source,area){
   const [,,width,height]=area;
   const ratio=Math.min(1,1800/Math.max(width,height));
   still.width=Math.round(width*ratio);
@@ -155,14 +171,22 @@ async function scan(source,area){
   $('#reticle').hidden=true;
   hint.textContent='Analyse de la carte…';
   if(source instanceof HTMLCanvasElement)source.width=source.height=0;
-  const image=context.getImageData(0,0,still.width,still.height);
+}
+async function scan(){
+  pending(true);
+  retry.hidden=true;
+  hint.textContent='Analyse de la carte…';
+  // Read a fresh buffer for every attempt. The worker takes ownership of it.
+  const image=still.getContext('2d').getImageData(0,0,still.width,still.height);
   if(!engine||language!==lang.value){
     engine?.terminate();
     engine=new Worker('scanner/worker.js?jp=20261010');
     language=lang.value;
+    hint.textContent='Préparation du catalogue…';
     status.textContent='Chargement des références…';
     await request('init',{lang:language});
   }
+  hint.textContent='Analyse de la carte…';
   status.textContent='Recherche des correspondances…';
   const before=performance.now();
   const result=await request('analyse',{image,manual:true,alreadyCropped:false,independent:true},[image.data.buffer]);
@@ -187,6 +211,25 @@ async function scan(source,area){
     row.append(label);
     list.append(row);
   }
+}
+async function analyseStill(){
+  try{
+    await scan();
+    status.textContent='Analyse terminée';
+  }catch(error){
+    if(error.name==='AbortError'){
+      reset();
+      status.textContent='Analyse annulée';
+      return;
+    }
+    $('#title').textContent='Analyse interrompue';
+    $('#detail').textContent=navigator.onLine===false
+      ? 'Tu es hors ligne. Reconnecte-toi pour réessayer avec cette photo.'
+      : 'Vérifie ta connexion et réessaie. La photo reste disponible dans cet écran.';
+    $('#list').replaceChildren();
+    retry.hidden=false;
+    status.textContent='Analyse interrompue';
+  }finally{pending(false)}
   dialog.showModal();
 }
 function reset(){
@@ -195,7 +238,7 @@ function reset(){
   still.width=still.height=0;
   guide.hidden=false;
   hint.textContent=track?'Aligne la carte avec les quatre coins':'Une seule carte, bien éclairée';
-  status.textContent='TCG Portfolio · Scanner 02';
+  status.textContent=idleStatus;
   controls();
 }
 async function run(getSource){
@@ -204,7 +247,8 @@ async function run(getSource){
   controls();
   try{
     const [source,area]=await getSource();
-    await scan(source,area);
+    freeze(source,area);
+    await analyseStill();
   }catch(error){
     reset();
     hint.textContent=error.message||'Photo illisible. Réessaie.';
@@ -293,5 +337,10 @@ $('#file').onchange=e=>{
   });
 };
 $('#again').onclick=()=>dialog.close();
-dialog.onclose=reset;
+retry.onclick=()=>{retrying=true;dialog.close()};
+dialog.onclose=()=>{
+  if(!retrying){reset();return}
+  retrying=false;
+  void analyseStill();
+};
 controls();

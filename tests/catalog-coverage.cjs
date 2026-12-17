@@ -17,11 +17,11 @@ function audit(catalog,sets,vectors,details,extra){
   else if(!c.image)withoutImage++;
   if(fine.has(c.id)){withDetail++;row.detail++}
  }
- const rows=[...buckets.values()].filter(r=>r.total);
+ const rows=[...buckets.values()];
  return {total:catalog.length,indexed:covered,detail:withDetail,missing:catalog.length-covered,withoutImage,
   extraVectors:[...index].filter(id=>!known.has(id)).length,duplicateVectors,
-  duplicateCards:catalog.length-known.size,full:rows.filter(r=>r.total===r.indexed).length,
-  partial:rows.filter(r=>r.indexed&&r.total>r.indexed).length,empty:rows.filter(r=>!r.indexed).length,sets:rows};
+  duplicateCards:catalog.length-known.size,full:rows.filter(r=>r.total&&r.total===r.indexed).length,
+  partial:rows.filter(r=>r.indexed&&r.total>r.indexed).length,empty:rows.filter(r=>r.total&&!r.indexed).length,noCards:rows.filter(r=>!r.total).length,sets:rows};
 }
 function reports(read){
  const western=read('catalog'),sets=read('sets');

@@ -23,6 +23,11 @@ async function test(){
   $('#lang').value=key;
   await $('#catalog').onclick();
   assert.equal($('#extensions').children.length,data[key].sets.length);
+  for(const [mode,count] of [['complete',data[key].full],['partial',data[key].partial],['missing',data[key].empty+data[key].noCards]]){
+   $('#availability').value=mode;
+   $('#availability').onchange();
+   assert.equal($('#extensions').children.length,count);
+  }
   $('#filter').value='missing code 123456';
   $('#filter').oninput();assert.equal($('#extensions').children.length,0);
   $('#done').onclick();

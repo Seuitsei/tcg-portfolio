@@ -24,17 +24,20 @@ function showSets(){
   const data=coverage?.[lang.value];
   if(!data)return;
   const list=$('#extensions'),term=fold(filter.value);
-  const rows=data.sets.filter(s=>fold(s.id+' '+(s.name||'')).includes(term));
+  const rows=data.sets.filter(s=>fold(s.id+' '+(s.name||'')).includes(term)).filter(s=>{
+    const mode=$('#availability')?.value;
+    return mode==='complete'?s.total&&s.indexed===s.total:mode==='partial'?s.indexed&&s.indexed<s.total:mode==='missing'?!s.indexed:true;
+  });
   list.replaceChildren();
   $('#matches').textContent=rows.length?rows.length+' extension'+(rows.length===1?'':'s')+' · indexées / fiches':'Aucune extension trouvée';
   for(const s of rows){
     const row=document.createElement('article'),label=document.createElement('div');
     const code=document.createElement('small'),ratio=document.createElement('strong');
     label.textContent=s.name||s.id;
-    code.textContent=s.id+(s.indexed===0?' · indisponible':s.indexed<s.total?' · partielle':'');
+    code.textContent=s.id+(!s.total?' · aucune fiche':s.indexed===0?' · indisponible':s.indexed<s.total?' · partielle':'');
     label.append(code);
-    ratio.textContent=s.indexed+' / '+s.total;
-    if(s.indexed===s.total)ratio.style.color='var(--accent)';
+    ratio.textContent=s.total?s.indexed+' / '+s.total:'—';
+    if(s.total&&s.indexed===s.total)ratio.style.color='var(--accent)';
     row.append(label,ratio);
     list.append(row);
   }
@@ -53,6 +56,7 @@ async function openLibrary(){
   const key=lang.value;
   $('#library-title').textContent='Catalogue · '+({fr:'FR',ja:'JP',en:'EN'})[key];
   filter.value='';
+  if($('#availability'))$('#availability').value='all';
   $('#extensions').replaceChildren();
   $('#matches').textContent='';
   $('#stats').textContent='Chargement des extensions…';
@@ -61,13 +65,13 @@ async function openLibrary(){
   library.showModal();
   try{
     if(!coverage){
-      const response=await fetch('scanner/coverage.json?v=2.4');
+      const response=await fetch('scanner/coverage.json?v=2.5.1');
       if(!response.ok)throw Error();
       coverage=await response.json();
     }
     if(!library.open||key!==lang.value)return;
     const data=coverage[key];
-    $('#stats').textContent=countLabel(data.indexed)+' cartes indexées sur '+countLabel(data.total)+' fiches dans la base fournie.';
+    $('#stats').textContent=countLabel(data.indexed)+' cartes indexées sur '+countLabel(data.total)+' fiches dans la base fournie. '+(data.noCards?data.noCards+' extensions sans fiche.':'');
     showSets();
   }catch{
     if(library.open&&key===lang.value)$('#stats').textContent='Liste indisponible. Tu peux toujours préparer le scanner.';
@@ -91,6 +95,7 @@ async function warmUp(){
 if(library){
   $('#catalog').onclick=openLibrary;
   filter.oninput=showSets;
+  if($('#availability'))$('#availability').onchange=showSets;
   prepare.onclick=warmUp;
   $('#done').onclick=()=>library.close();
   library.onclose=()=>{if(preloading)abortRequest?.()};

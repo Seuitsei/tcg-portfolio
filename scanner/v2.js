@@ -112,11 +112,12 @@ if(library){
 
 // Auto is armed for one card. Manual scans always take priority.
 const auto=$('#auto')||document.createElement('button');
-let lastObserved=0;
+let lastObserved=0,abortPreview=null;
 let armed=false,epoch=0,motion=0,anchor,steady=0,lastTime=-1;
 let expected='',confirmed=0,misses=0,ambiguous=0,checking=false,checkId='';
 function clearSequence(){
   motion++;
+  abortPreview?.();
   anchor=null;
   steady=confirmed=0;
   expected='';
@@ -211,8 +212,8 @@ async function checkPreview(token,sequence){
     if(confirmed<3)return;
     // Wait for a new frame and check motion once more before the burst.
     status.textContent='Auto · capture imminente';
-  }catch{
-    if(epoch===token)disarm('Auto indisponible · essaie le bouton manuel');
+  }catch(error){
+    if(epoch===token&&error.name!=='AbortError')disarm('Auto indisponible · essaie le bouton manuel');
   }finally{checking=false}
 }
 
@@ -363,8 +364,22 @@ function request(type,data,transfer=[]){
   const id=++seq,worker=engine;
   return new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>fail('Délai dépassé. Vérifie ta connexion.'),type==='init'?180000:60000);
-    abortRequest=()=>fail('Analyse annulée.',true);
+    abortRequest=()=>{
+      // A manual shutter can reuse the loaded catalog. The worker drains cancelled
+      // previews before processing new requests and replies carry unique IDs.
+      if(type==='analyse'&&data.manual===false){
+        try{
+          worker.postMessage({id:++seq,type:'cancelPreview'});
+          done();
+          reject(new DOMException('Aperçu annulé.','AbortError'));
+          return;
+        }catch{/* Fall back to stopping a broken worker. */}
+      }
+      fail('Analyse annulée.',true);
+    };
+    if(type==='analyse'&&data.manual===false)abortPreview=abortRequest;
     function done(){
+      abortPreview=null;
       clearTimeout(timer);
       worker.onmessage=worker.onerror=worker.onmessageerror=null;
       abortRequest=null;

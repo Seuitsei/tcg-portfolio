@@ -25,6 +25,7 @@ function controls(){
   tools.hidden=busy||!track||!tools.childElementCount;
 }
 function closeCamera(){
+  clearInterval(previewTimer);
   session++;
   stream?.getTracks().forEach(t=>t.stop());
   stream=track=null;
@@ -69,6 +70,7 @@ start.onclick=async()=>{
       }
     }
     syncSettings(active);
+    startPreview();
     hint.textContent='Aligne la carte avec les quatre coins';
   }catch(e){
     if(token!==session)return;
@@ -110,6 +112,7 @@ function crop(width,height,rect,box){
 }
 $('#view').onclick=async e=>{
   if(!track||busy||e.target.closest('button,.tools'))return;
+  adviceCount=0;
   const active=track,rect=video.getBoundingClientRect();
   if(!navigator.mediaDevices.getSupportedConstraints?.().pointsOfInterest){
     hint.textContent='Mise au point tactile indisponible dans ce navigateur';
@@ -254,21 +257,51 @@ async function run(getSource){
     hint.textContent=error.message||'Photo illisible. Réessaie.';
   }
 }
-// Score the central card area, excluding the background around the guide.
-// Cap strong edges so a single reflection cannot dominate fine print.
-function detailScore({data,width,height}){
-  let score=0;
+// Sample the guide interior. These are capture hints, never recognition gates.
+function frameQuality({data,width,height}){
+  let light=0,white=0,detail=0;
   const stride=width*4;
-  for(let y=1;y<height-1;y++){
-    for(let x=1;x<width-1;x++){
-      const i=y*stride+x*4+1;
-      const edge=Math.abs(4*data[i]-data[i-4]-data[i+4]-data[i-stride]-data[i+stride]);
-      score+=Math.min(80,Math.max(0,edge-12))**2;
-    }
+  for(let y=1;y<height-1;y++)for(let x=1;x<width-1;x++){
+    const i=y*stride+x*4;
+    light+=(data[i]+2*data[i+1]+data[i+2])/4;
+    if(Math.min(data[i],data[i+1],data[i+2])>=249)white++;
+    const edge=Math.abs(4*data[i+1]-data[i-3]-data[i+5]-data[i-stride+1]-data[i+stride+1]);
+    detail+=Math.min(80,Math.max(0,edge-12))**2;
   }
-  return score;
+  const pixels=(width-2)*(height-2);
+  const clipped=white/pixels;
+  const advice=light/pixels<47?'dark':clipped>.055?'glare':detail/pixels<18?'soft':'ok';
+  return {advice,score:detail*(1-clipped)**3};
 }
 
+const guidance={
+  dark:'Trop sombre · ajoute de la lumière diffuse',
+  glare:'Reflet possible · incline légèrement la carte',
+  soft:'Peu de détails · stabilise le téléphone ou recule un peu',
+  ok:'Aligne la carte avec les quatre coins'
+};
+let previewTimer,previousAdvice,adviceCount=0;
+function startPreview(){
+  clearInterval(previewTimer);
+  const sample=document.createElement('canvas');
+  sample.width=120;sample.height=168;
+  const ctx=sample.getContext('2d',{willReadFrequently:true});
+  previousAdvice=null;
+  previewTimer=setInterval(()=>{
+    if(busy||!track||document.hidden||video.readyState<2){adviceCount=0;return}
+    try{
+      const box=guide.getBoundingClientRect();
+      const {x,y}=mapping(video.videoWidth,video.videoHeight,video.getBoundingClientRect());
+      const dx=box.width*.08,dy=box.height*.08;
+      const left=x(box.left+dx),top=y(box.top+dy);
+      ctx.drawImage(video,left,top,x(box.right-dx)-left,y(box.bottom-dy)-top,0,0,120,168);
+      const {advice}=frameQuality(ctx.getImageData(0,0,120,168));
+      adviceCount=advice===previousAdvice?adviceCount+1:1;
+      previousAdvice=advice;
+      if(adviceCount>=3&&hint.textContent!==guidance[advice])hint.textContent=guidance[advice];
+    }catch{clearInterval(previewTimer)}
+  },320);
+}
 function waitFrame(ms){
   return new Promise(resolve=>{
     let id;
@@ -308,7 +341,7 @@ async function captureCard(){
     let score;
     try{
       ctx.drawImage(video,x+width*.15,y+height*.15,width*.7,height*.7,0,0,sample.width,sample.height);
-      score=detailScore(ctx.getImageData(0,0,sample.width,sample.height));
+      score=frameQuality(ctx.getImageData(0,0,sample.width,sample.height)).score;
     }catch{
       if(!n)return [video,area];
       break;

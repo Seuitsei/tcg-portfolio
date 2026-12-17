@@ -14,7 +14,106 @@ function pending(active){
 }
 cancel.onclick=()=>abortRequest?.();
 
+// Auto is armed for one card. Manual scans always take priority.
+const auto=$('#auto')||document.createElement('button');
+let lastObserved=0;
+let armed=false,epoch=0,motion=0,anchor,steady=0,lastTime=-1;
+let expected='',confirmed=0,misses=0,checking=false,checkId='';
+function clearSequence(){
+  motion++;
+  anchor=null;
+  steady=confirmed=0;
+  expected='';
+}
+function disarm(message=idleStatus){
+  if(!armed)return;
+  armed=false;
+  epoch++;
+  clearSequence();
+  abortRequest?.();
+  auto.setAttribute('aria-pressed','false');
+  status.textContent=message;
+}
+auto.onclick=()=>{
+  if(armed){disarm();return}
+  if(!track||busy)return;
+  armed=true;
+  epoch++;
+  misses=0;
+  lastTime=-1;
+  clearSequence();
+  auto.setAttribute('aria-pressed','true');
+  status.textContent='Auto · stabilise la carte';
+};
+lang.onchange=()=>disarm();
+function changed(a,b){
+  let delta=0;
+  for(let i=1;i<a.length;i+=16)delta+=Math.abs(a[i]-b[i]);
+  return delta>12*Math.ceil(a.length/16);
+}
+function strongId(result){
+  const first=result.candidates?.[0];
+  return result.kind==='strong'&&!first?.unverified&&!(result.referenceFailures?.length)?first?.id||'':'';
+}
+function observe(sample,advice){
+  if(!armed)return;
+  const now=performance.now();
+  if(now-lastObserved>950)clearSequence();
+  lastObserved=now;
+  if(advice!=='ok'||video.currentTime<=lastTime||!Number.isFinite(video.currentTime)){
+    clearSequence();
+    if(!checking)status.textContent='Auto · en attente';
+    return;
+  }
+  lastTime=video.currentTime;
+  if(!anchor||changed(anchor,sample.data)){
+    clearSequence();
+    anchor=sample.data;
+    if(!checking)status.textContent='Auto · stabilise la carte';
+    return;
+  }
+  if(confirmed===3){
+    const id=expected;
+    disarm();
+    void run(captureCard,id);
+    return;
+  }
+  if(++steady>=2&&!checking)void checkPreview(epoch,motion);
+}
+async function checkPreview(token,sequence){
+  checking=true;
+  try{
+    await prepareEngine();
+    if(epoch!==token||sequence!==motion)return;
+    const area=crop(video.videoWidth,video.videoHeight,video.getBoundingClientRect(),guide.getBoundingClientRect());
+    const canvas=document.createElement('canvas');
+    const scale=Math.min(1,720/Math.max(area[2],area[3]));
+    canvas.width=Math.round(area[2]*scale);
+    canvas.height=Math.round(area[3]*scale);
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    ctx.drawImage(video,...area,0,0,canvas.width,canvas.height);
+    const image=ctx.getImageData(0,0,canvas.width,canvas.height);
+    status.textContent='Auto · vérification '+(confirmed+1)+'/3';
+    const result=await request('analyse',{image,manual:false,independent:true},[image.data.buffer]);
+    if(epoch!==token||sequence!==motion)return;
+    const id=strongId(result);
+    if(!id||(expected&&expected!==id)){
+      clearSequence();
+      if(++misses>=5)disarm('Auto en pause · essaie le bouton manuel');
+      else status.textContent='Auto · carte incertaine, ajuste le cadrage';
+      return;
+    }
+    expected=id;
+    if(++confirmed<3)return;
+    // Wait for a new frame and check motion once more before the burst.
+    status.textContent='Auto · capture imminente';
+  }catch{
+    if(epoch===token)disarm('Auto indisponible · essaie le bouton manuel');
+  }finally{checking=false}
+}
+
 function controls(){
+  auto.disabled=busy||!track;
   start.hidden=!!stream||busy;
   start.disabled=opening;
   stop.disabled=!stream;
@@ -25,6 +124,7 @@ function controls(){
   tools.hidden=busy||!track||!tools.childElementCount;
 }
 function closeCamera(){
+  disarm();
   clearInterval(previewTimer);
   session++;
   stream?.getTracks().forEach(t=>t.stop());
@@ -85,6 +185,7 @@ function syncSettings(active){
   for(const button of tools.children)button.setAttribute('aria-pressed',String(Math.abs(settings.zoom-Number(button.dataset.zoom))<0.05));
 }
 async function adjust(active,change){
+  if(armed)clearSequence();
   try{
     await active.applyConstraints({advanced:[change]});
     if(active!==track)return;
@@ -113,6 +214,7 @@ function crop(width,height,rect,box){
 $('#view').onclick=async e=>{
   if(!track||busy||e.target.closest('button,.tools'))return;
   adviceCount=0;
+  if(armed)clearSequence();
   const active=track,rect=video.getBoundingClientRect();
   if(!navigator.mediaDevices.getSupportedConstraints?.().pointsOfInterest){
     hint.textContent='Mise au point tactile indisponible dans ce navigateur';
@@ -175,24 +277,31 @@ function freeze(source,area){
   hint.textContent='Analyse de la carte…';
   if(source instanceof HTMLCanvasElement)source.width=source.height=0;
 }
+async function prepareEngine(){
+  if(!engine||language!==lang.value){
+    engine?.terminate();
+    engine=new Worker('scanner/worker.js?jp=20261010');
+    language=lang.value;
+    if(!armed)hint.textContent='Préparation du catalogue…';
+    status.textContent='Chargement des références…';
+    await request('init',{lang:language});
+  }
+}
 async function scan(){
   pending(true);
   retry.hidden=true;
   hint.textContent='Analyse de la carte…';
   // Read a fresh buffer for every attempt. The worker takes ownership of it.
   const image=still.getContext('2d').getImageData(0,0,still.width,still.height);
-  if(!engine||language!==lang.value){
-    engine?.terminate();
-    engine=new Worker('scanner/worker.js?jp=20261010');
-    language=lang.value;
-    hint.textContent='Préparation du catalogue…';
-    status.textContent='Chargement des références…';
-    await request('init',{lang:language});
-  }
+  await prepareEngine();
   hint.textContent='Analyse de la carte…';
   status.textContent='Recherche des correspondances…';
   const before=performance.now();
   const result=await request('analyse',{image,manual:true,alreadyCropped:false,independent:true},[image.data.buffer]);
+  if(checkId&&strongId(result)!==checkId){
+    result.kind=result.candidates?.length?'candidates':'reject';
+    result.reason='La capture finale ne confirme pas les trois lectures. Vérifie la carte.';
+  }
   const elapsed=Math.round(performance.now()-before);
   $('#title').textContent=({strong:'Correspondance forte',candidates:'À confirmer',reject:'Carte non reconnue'})[result.kind]||'Résultat';
   $('#detail').textContent=[result.reason,elapsed+' ms hors initialisation',language==='ja'?'Catalogue japonais partiel':''].filter(Boolean).join(' · ');
@@ -236,6 +345,7 @@ async function analyseStill(){
   dialog.showModal();
 }
 function reset(){
+  checkId='';
   busy=false;
   still.hidden=true;
   still.width=still.height=0;
@@ -244,8 +354,10 @@ function reset(){
   status.textContent=idleStatus;
   controls();
 }
-async function run(getSource){
+async function run(getSource,id=''){
   if(busy)return;
+  disarm();
+  checkId=id;
   busy=true;
   controls();
   try{
@@ -288,18 +400,20 @@ function startPreview(){
   const ctx=sample.getContext('2d',{willReadFrequently:true});
   previousAdvice=null;
   previewTimer=setInterval(()=>{
-    if(busy||!track||document.hidden||video.readyState<2){adviceCount=0;return}
+    if(busy||!track||document.hidden||video.readyState<2){adviceCount=0;if(armed)clearSequence();return}
     try{
       const box=guide.getBoundingClientRect();
       const {x,y}=mapping(video.videoWidth,video.videoHeight,video.getBoundingClientRect());
       const dx=box.width*.08,dy=box.height*.08;
       const left=x(box.left+dx),top=y(box.top+dy);
       ctx.drawImage(video,left,top,x(box.right-dx)-left,y(box.bottom-dy)-top,0,0,120,168);
-      const {advice}=frameQuality(ctx.getImageData(0,0,120,168));
+      const pixels=ctx.getImageData(0,0,120,168);
+      const {advice}=frameQuality(pixels);
+      observe(pixels,advice);
       adviceCount=advice===previousAdvice?adviceCount+1:1;
       previousAdvice=advice;
-      if(adviceCount>=3&&hint.textContent!==guidance[advice])hint.textContent=guidance[advice];
-    }catch{clearInterval(previewTimer)}
+      if(!busy&&adviceCount>=3&&hint.textContent!==guidance[advice])hint.textContent=guidance[advice];
+    }catch{disarm('Aperçu indisponible · utilise le bouton manuel');clearInterval(previewTimer)}
   },320);
 }
 function waitFrame(ms){

@@ -4,6 +4,15 @@ const $=s=>document.querySelector(s);
 const video=$('video'), still=$('#still'), guide=$('#guide'), tools=$('.tools');
 const start=$('#start'), snap=$('#snap'), stop=$('#stop'), torch=$('#torch');
 const lang=$('#lang'), hint=$('#hint'), status=$('#status'), dialog=$('dialog');
+const simulation=globalThis.location?.search?.split(/[?&]/).includes('demo=auto');
+let demo,simulationController;
+if(simulation){
+  start.textContent='Tester Auto sans caméra';
+  hint.textContent='Simulation · sélectionne une langue';
+  $('#exit-demo').hidden=false;
+  $('#album').hidden=true;
+  torch.hidden=true;
+}
 let stream, track, session=0, busy=false, opening=false, focusTimer;
 const cancel=$('#cancel'),retry=$('#retry'),idleStatus=status.textContent;
 let engine, language, seq=0, abortRequest, retrying=false;
@@ -124,6 +133,7 @@ function disarm(message=idleStatus){
 auto.onclick=()=>{
   if(armed){disarm();return}
   if(!track||busy)return;
+  demo?.begin();
   armed=true;
   epoch++;
   misses=ambiguous=0;
@@ -154,6 +164,7 @@ function observe(sample,advice){
   }
   lastTime=video.currentTime;
   if(!anchor||changed(anchor,sample.data)){
+    if(anchor&&confirmed)demo?.onMotion();
     clearSequence();
     anchor=sample.data;
     if(!checking)status.textContent='Auto · stabilise la carte';
@@ -195,7 +206,9 @@ async function checkPreview(token,sequence){
     }
     ambiguous=0;
     expected=id;
-    if(++confirmed<3)return;
+    confirmed++;
+    demo?.read(confirmed);
+    if(confirmed<3)return;
     // Wait for a new frame and check motion once more before the burst.
     status.textContent='Auto · capture imminente';
   }catch{
@@ -210,7 +223,8 @@ function controls(){
   start.disabled=opening;
   stop.disabled=!stream;
   snap.disabled=busy||!track||video.readyState<2;
-  lang.disabled=$('#album').disabled=busy||opening;
+  $('#album').disabled=busy||opening;
+  lang.disabled=busy||opening||!!demo;
   $('#grid').disabled=busy;
   torch.disabled=busy||!track?.getCapabilities?.().torch;
   tools.hidden=busy||!track||!tools.childElementCount;
@@ -219,6 +233,8 @@ function closeCamera(){
   disarm();
   clearInterval(previewTimer);
   session++;
+  simulationController?.abort();
+  simulationController=demo=null;
   stream?.getTracks().forEach(t=>t.stop());
   stream=track=null;
   opening=false;
@@ -226,7 +242,7 @@ function closeCamera(){
   torch.setAttribute('aria-pressed','false');
   tools.replaceChildren();
   $('#reticle').hidden=true;
-  if(!busy)hint.textContent='Une seule carte, bien éclairée';
+  if(!busy)hint.textContent=simulation?'Simulation · sélectionne une langue':'Une seule carte, bien éclairée';
   controls();
 }
 window.addEventListener('pagehide',closeCamera);
@@ -238,8 +254,22 @@ start.onclick=async()=>{
   opening=true;
   controls();
   try{
-    if(!navigator.mediaDevices?.getUserMedia)throw Error('HTTPS requis');
-    const source=await navigator.mediaDevices.getUserMedia(cameraConstraints());
+    let source;
+    if(simulation){
+      const controller=simulationController=new AbortController();
+      const {makeDemo}=await import('./demo.js?v=1');
+      if(token!==session)return;
+      const timer=setTimeout(()=>controller.abort(),20000);
+      try{
+        const fixture=await makeDemo(lang.value,video,guide,controller.signal);
+        if(token!==session){controller.abort();return}
+        demo=fixture;
+        source=demo.stream;
+      }finally{clearTimeout(timer)}
+    }else{
+      if(!navigator.mediaDevices?.getUserMedia)throw Error('HTTPS requis');
+      source=await navigator.mediaDevices.getUserMedia(cameraConstraints());
+    }
     if(token!==session){source.getTracks().forEach(t=>t.stop());return}
     stream=source;
     video.srcObject=source;
@@ -247,7 +277,7 @@ start.onclick=async()=>{
     active.onended=()=>{if(token===session)closeCamera()};
     await video.play();
     if(token!==session)return;
-    await configureCamera(active,()=>session===token);
+    if(!simulation)await configureCamera(active,()=>session===token);
     if(token!==session)return;
     track=active;
     const range=active.getCapabilities?.().zoom;
@@ -263,10 +293,12 @@ start.onclick=async()=>{
     }
     syncSettings(active);
     startPreview();
+    if(demo)auto.onclick();
     hint.textContent='Aligne la carte avec les quatre coins';
   }catch(e){
     if(token!==session)return;
     closeCamera();
+    if(simulation){hint.textContent='Simulation indisponible · vérifie la connexion et le navigateur';return}
     hint.textContent=e.name==='NotAllowedError'?'Autorise la caméra ou importe une photo.':'Caméra indisponible. Essaie en HTTPS ou importe une photo.';
   }finally{if(token===session){opening=false;controls()}}
 };
@@ -397,7 +429,7 @@ async function scan(){
   }
   const elapsed=Math.round(performance.now()-before);
   $('#title').textContent=({strong:'Correspondance forte',candidates:'À confirmer',reject:'Carte non reconnue'})[result.kind]||'Résultat';
-  $('#detail').textContent=[result.reason,elapsed+' ms hors initialisation',language==='ja'?'Catalogue japonais partiel':''].filter(Boolean).join(' · ');
+  $('#detail').textContent=[demo&&checkId?demo.report(strongId(result)):'',result.reason,elapsed+' ms hors initialisation',language==='ja'?'Catalogue japonais partiel':''].filter(Boolean).join(' · ');
   const list=$('#list');
   list.replaceChildren();
   if(result.kind!=='reject'&&result.preview?.data&&result.candidates?.length){
@@ -451,12 +483,13 @@ async function analyseStill(){
 }
 function reset(){
   $('#list').replaceChildren();
+  if(demo)closeCamera();
   checkId='';
   busy=false;
   still.hidden=true;
   still.width=still.height=0;
   guide.hidden=false;
-  hint.textContent=track?'Aligne la carte avec les quatre coins':'Une seule carte, bien éclairée';
+  hint.textContent=track?'Aligne la carte avec les quatre coins':simulation?'Simulation · sélectionne une langue':'Une seule carte, bien éclairée';
   status.textContent=idleStatus;
   controls();
 }

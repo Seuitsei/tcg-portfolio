@@ -111,7 +111,7 @@ $('#view').onclick=async e=>{
   const point={x:x(e.clientX)/video.videoWidth,y:y(e.clientY)/video.videoHeight};
   try{
     await active.applyConstraints({advanced:[{pointsOfInterest:[point]}]});
-    if(active!==track)return;
+    if(active!==track||busy)return;
     const mark=$('#reticle');
     mark.style.left=e.clientX-rect.left+'px';
     mark.style.top=e.clientY-rect.top+'px';
@@ -154,6 +154,7 @@ async function scan(source,area){
   guide.hidden=true;
   $('#reticle').hidden=true;
   hint.textContent='Analyse de la carte…';
+  if(source instanceof HTMLCanvasElement)source.width=source.height=0;
   const image=context.getImageData(0,0,still.width,still.height);
   if(!engine||language!==lang.value){
     engine?.terminate();
@@ -209,7 +210,74 @@ async function run(getSource){
     hint.textContent=error.message||'Photo illisible. Réessaie.';
   }
 }
-snap.onclick=()=>run(()=>[video,crop(video.videoWidth,video.videoHeight,video.getBoundingClientRect(),guide.getBoundingClientRect())]);
+// Score the central card area, excluding the background around the guide.
+// Cap strong edges so a single reflection cannot dominate fine print.
+function detailScore({data,width,height}){
+  let score=0;
+  const stride=width*4;
+  for(let y=1;y<height-1;y++){
+    for(let x=1;x<width-1;x++){
+      const i=y*stride+x*4+1;
+      const edge=Math.abs(4*data[i]-data[i-4]-data[i+4]-data[i-stride]-data[i+stride]);
+      score+=Math.min(80,Math.max(0,edge-12))**2;
+    }
+  }
+  return score;
+}
+
+function waitFrame(ms){
+  return new Promise(resolve=>{
+    let id;
+    const timer=setTimeout(()=>{
+      if(id!=null)video.cancelVideoFrameCallback?.(id);
+      resolve();
+    },Math.min(ms,65));
+    if(video.requestVideoFrameCallback){
+      id=video.requestVideoFrameCallback(()=>{clearTimeout(timer);resolve()});
+    }
+  });
+}
+
+async function captureCard(){
+  const token=session,w=video.videoWidth,h=video.videoHeight;
+  const area=crop(w,h,video.getBoundingClientRect(),guide.getBoundingClientRect());
+  const [x,y,width,height]=area;
+  const scale=Math.min(1,1800/Math.max(width,height));
+  const best=document.createElement('canvas');
+  best.width=Math.round(width*scale);
+  best.height=Math.round(height*scale);
+  const output=best.getContext('2d');
+  const sample=document.createElement('canvas');
+  sample.width=180;
+  sample.height=252;
+  const ctx=sample.getContext('2d',{willReadFrequently:true});
+  const deadline=performance.now()+150;
+  hint.textContent='Garde la carte immobile…';
+  let high=-1;
+  for(let n=0;n<3;n++){
+    if(n){
+      if(performance.now()>=deadline)break;
+      await waitFrame(deadline-performance.now());
+      if(token!==session)throw Error('Capture interrompue.');
+      if(video.readyState<2||video.videoWidth!==w||video.videoHeight!==h||performance.now()>deadline)break;
+    }
+    let score;
+    try{
+      ctx.drawImage(video,x+width*.15,y+height*.15,width*.7,height*.7,0,0,sample.width,sample.height);
+      score=detailScore(ctx.getImageData(0,0,sample.width,sample.height));
+    }catch{
+      if(!n)return [video,area];
+      break;
+    }
+    // Keep the frame at shutter time when the difference is negligible.
+    if(score>high*1.05){
+      output.drawImage(video,...area,0,0,best.width,best.height);
+      high=score;
+    }
+  }
+  return [best,[0,0,best.width,best.height]];
+}
+snap.onclick=()=>run(captureCard);
 $('#album').onclick=()=>$('#file').click();
 $('#file').onchange=e=>{
   const file=e.target.files[0];

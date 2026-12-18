@@ -2,6 +2,8 @@
 importScripts('vision.js?v=20261217-24','reference-packs.js?v=20261217-27','detail-index.js?v=20261009-11');
 const JAPANESE_TEST=typeof location!=='undefined'&&new URLSearchParams(location.search).get('jp')==='20261010',JP_ROOT=JAPANESE_TEST?'data/japanese-test/':'data/';
 const CHECK_REPRINTS=typeof location!=='undefined'&&new URLSearchParams(location.search).get('editions')==='1';
+const CHECK_GLARE=typeof location!=='undefined'&&new URLSearchParams(location.search).get('glare')==='1';
+if(CHECK_GLARE)importScripts('glare.js?v=1','print-detail.js?v=1');
 const DATA_VERSION=JAPANESE_TEST?'20261010-jp3':'20261009-11',packedReferences=new Map(),packedLoads=new Map(),packedSizes=new Map();let referencePacks=new Map(),packedBytes=0;
 let preparedRecovered=new Set();
 let detailSpec=null,detailIndex=null,detailLoad=null;
@@ -214,6 +216,38 @@ async function analysisCheckpoint(){
  }else await new Promise(resolve=>setTimeout(resolve,0));
  checkAnalysis();
 }
+// Keep only a handful of reference pixels. Never store camera frames.
+const printPixels=new Map();
+async function printReference(entry){
+ const url=imageURL(entry);
+ if(printPixels.has(url))return printPixels.get(url);
+ const bytes=await fetchBytes(url,2000);
+ const bitmap=await createImageBitmap(new Blob([bytes]));
+ try{
+  const canvas=new OffscreenCanvas(V.WIDTH,V.HEIGHT),ctx=canvas.getContext('2d');
+  ctx.drawImage(bitmap,0,0,V.WIDTH,V.HEIGHT);
+  const pixels=ctx.getImageData(0,0,V.WIDTH,V.HEIGHT).data;
+  if(printPixels.size>=8)printPixels.delete(printPixels.keys().next().value);
+  printPixels.set(url,pixels);
+  return pixels;
+ }finally{bitmap.close()}
+}
+async function comparePrints(card,candidates,entry,rivals){
+ const close=rivals.filter(e=>V.vectorDistance(e.v,entry.v)<.12);
+ if(close.length!==1)return false;
+ const index=candidates.findIndex(c=>c.id===close[0].id);
+ if(index<1||candidates[index].unverified||!(candidates[index].inliers>=8))return false;
+ const pair=[entry,close[0]];
+ // The Japanese reference packs may point to sites without CORS pixel access.
+ if(pair.some(c=>!c.image?.startsWith('https://assets.tcgdex.net/')||
+    (c.referenceLang&&c.referenceLang!==lang)))return false;
+ const refs=await Promise.allSettled(pair.map(printReference));
+ checkAnalysis();
+ if(refs.some(r=>r.status!=='fulfilled'))return false;
+ const choice=ScannerPrintDetail.choose(card.data,refs[0].value,refs[1].value);
+ if(choice===1)candidates.unshift(...candidates.splice(index,1));
+ return choice!==-1;
+}
 async function analyse(data){
  await analysisCheckpoint();
  // Fresh evidence for previews and still verification; never reuse a located identity.
@@ -235,12 +269,24 @@ async function analyse(data){
   if(!detailed&&!located){const index=await loadDetailIndex();if(index){const positions=catalogLookups().positions;for(const candidate of ScannerDetailIndex.rank(index,[query],8)){const i=positions.get(candidate.id);if(i!==undefined&&!shortlist.some(s=>s.index===i))shortlist.push({index:i,distance:Math.min(V.vectorDistance(upright,entries[i].v),V.vectorDistance(inverted,entries[i].v))});}}}
   const locatedIndex=catalogLookups().positions.get(detailed?.id||located?.id)??-1;
   if(locatedIndex>=0&&!shortlist.some(s=>s.index===locatedIndex))shortlist.push({index:locatedIndex,distance:Math.min(V.vectorDistance(upright,entries[locatedIndex].v),V.vectorDistance(inverted,entries[locatedIndex].v))});
+  // The alternate score is used only for nomination. Preserve the original
+  // distances, reject thresholds and the final geometric evidence.
+  const rescued=new Set();
+  if(CHECK_GLARE&&shortlist[0]?.distance>.38&&q.glare>.005){
+   await analysisCheckpoint();
+   for(const {index} of ScannerGlare.rank([upright,inverted],entries)){
+    if(shortlist.some(s=>s.index===index))continue;
+    const entry=entries[index];
+    rescued.add(entry.id);
+    shortlist.push({index,distance:Math.min(V.vectorDistance(upright,entry.v),V.vectorDistance(inverted,entry.v))});
+   }
+  }
   const top=entries[shortlist[0]?.index];if(!top)return {kind:'reject',reason:'Prépare au moins une extension dans le catalogue visuel.',candidates:[]};
   // Check both the initial shortlist leader and the final geometric winner.
   const siblings=catalogLookups().byName.get(top.name).filter(({e})=>possibleReprint(top,e));
   for(const {e,i} of siblings)if(!shortlist.some(s=>s.index===i))shortlist.push({index:i,distance:Math.min(V.vectorDistance(upright,e.v),V.vectorDistance(inverted,e.v))});
   const ranks=[];let unavailable=0;
-  // At most 16 normal candidates plus explicit reprints; three reference downloads at a time.
+  // Three concurrent downloads across baseline, detail and reprint candidates.
   const references=new Map(),queue=shortlist.slice();
   async function load(){while(queue.length){checkAnalysis();const s=queue.shift();try{references.set(s.index,await referenceFeatures(entries[s.index]));}catch(error){unavailable++;referenceFailure(entries[s.index],false,error,'verification',true);}}}
   await Promise.allSettled([load(),load(),load()]);checkAnalysis();
@@ -269,12 +315,14 @@ async function analyse(data){
     .filter(e=>e.id!==winner.id&&possibleReprint(winnerEntry,e));
   // Reserve the limited comparison slots for the closest reprints first.
   if(CHECK_REPRINTS)variantRivals.sort((a,b)=>V.vectorDistance(a.v,winnerEntry.v)-V.vectorDistance(b.v,winnerEntry.v));
-  const kind=V.decision(ranks,missing.length>0||unavailable>0||variantRivals.length>0||winner.referenceLang&&winner.referenceLang!==lang);
+  const kind=V.decision(ranks,rescued.has(winner.id)||missing.length>0||unavailable>0||variantRivals.length>0||winner.referenceLang&&winner.referenceLang!==lang);
   const candidates=ranks.filter((r,i)=>i===0||r.inliers>=8&&r.coverage>=.06).slice(0,3);
   for(const rival of variantRivals){if(!candidates.some(c=>c.id===rival.id)&&candidates.length<5)candidates.push(ranks.find(r=>r.id===rival.id)||{...publicEntry(rival),unverified:true});}
   // An unindexed reprint is never silently treated as excluded.
   for(const c of missing.slice(0,2)){const sid=c.id.slice(0,c.id.lastIndexOf('-')),s=sets.find(s=>s.id===sid);candidates.push({...publicEntry(c),setName:s?.name,unverified:true});}
-  return {kind,candidates,reason:kind==='strong'?'Correspondance visuelle forte. Vérifie la finition avant ajout.':kind==='candidates'?(unavailable?'Correspondance à confirmer : certaines références n’ont pas pu être vérifiées.':variantRivals.length?'Plusieurs éditions restent possibles : compare la carte et son logo.':'Correspondance visuelle à confirmer.'):'Aucune correspondance suffisamment solide. Repositionne la carte ou prépare son extension.',ms:Math.round(performance.now()-t),quality:{sharpness:q.sharpness,glare:q.glare},preview:{data:card.data.slice(),width:card.cols,height:card.rows},coverage:entries.length,unavailable};
+  const printMatch=CHECK_GLARE&&data.manual&&kind==='candidates'&&
+    await comparePrints(card,candidates,winnerEntry,variantRivals);
+  return {kind,candidates,reason:printMatch?'Détail imprimé compatible. Vérifie le numéro et le logo.':kind==='strong'?'Correspondance visuelle forte. Vérifie la finition avant ajout.':kind==='candidates'?(unavailable?'Correspondance à confirmer : certaines références n’ont pas pu être vérifiées.':variantRivals.length?'Plusieurs éditions restent possibles : compare la carte et son logo.':'Correspondance visuelle à confirmer.'):'Aucune correspondance suffisamment solide. Repositionne la carte ou prépare son extension.',ms:Math.round(performance.now()-t),quality:{sharpness:q.sharpness,glare:q.glare},preview:{data:card.data.slice(),width:card.cols,height:card.rows},coverage:entries.length,unavailable};
  }finally{V.dispose(src,card,rotated);}
 }
 async function prepareSet(data){

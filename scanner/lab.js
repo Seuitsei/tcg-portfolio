@@ -1,6 +1,19 @@
 const $=s=>document.querySelector(s);
 const canvas=$('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
 const go=$('#go'),stop=$('#stop'),lang=$('#lang'),state=$('#state'),bar=$('progress');
+const challenge=new URLSearchParams(location.search).get('series')==='2';
+const extraSeries={
+ fr:['swsh/swsh4/12','base/base2/12','sv/sv03.5/012'],
+ en:['swsh/swsh4/12','base/base2/12','sv/sv03.5/012'],
+ ja:['SV/SV2a/012','S/S11/012','SV/SV1S/012']
+};
+if(challenge){
+ $('#batch').parentElement.hidden=true;
+ $('#state').textContent='Deuxième lot · 3 cartes, 16 essais';
+ $('#series').href='scanner-test.html';
+ $('#series').textContent='Retour au lot principal';
+ $('progress').max=16;
+}
 const examples={
  fr:['base1-4','fr/base/base1/4'],
  en:['base1-4','en/base/base1/4'],
@@ -18,7 +31,7 @@ function offerReport(report){
  button.onclick=()=>{
   const link=document.createElement('a');
   const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
-  link.download='scanner-'+report.version+'-'+report.language+'.json';
+  link.download='scanner-'+report.version+'-'+report.language+'-'+report.series+'.json';
   link.href=url;link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
  };
 }
@@ -30,11 +43,11 @@ function draw(mode,image){
  if(!mode)return;
  ctx.save();
  ctx.translate(270,360);
- if(mode===2)ctx.rotate(.18);
+ if(mode===2)ctx.rotate(challenge?-.21:.18);
  ctx.drawImage(image,-207,-289,414,578);
  if(mode===3){ctx.fillStyle='#0009';ctx.fillRect(-207,-289,414,578)}
  if(mode===4){
-  const band=ctx.createLinearGradient(-115,0,75,60);
+  const band=challenge?ctx.createLinearGradient(-30,-98,48,120):ctx.createLinearGradient(-115,0,75,60);
   band.addColorStop(0,'#fff0');band.addColorStop(.5,'#ffff');band.addColorStop(1,'#fff0');
   ctx.fillStyle=band;ctx.fillRect(-207,-289,414,578);
  }
@@ -90,12 +103,12 @@ go.onclick=async()=>{
  if(active)return;
  const job=active={controller:new AbortController()};
  const batch=$('#batch'),locale=lang.value;
- const report={version:'2.8',language:locale,source:'TCGdex / vues simulées',started:new Date().toISOString(),rows:[]};
+ const report={version:'2.9',series:challenge?'additional':batch.checked?'extended':'quick',language:locale,source:'TCGdex / vues simulées',started:new Date().toISOString(),rows:[]};
  $('#report').hidden=true;
  const paths=locale==='ja'?['S/S12a/001','S/S12a/050','S/S12a/100','S/S12a/150','S/S12a/200']:
    ['base/base1/5','base/base1/25','xy/g1/3','xy/xy2/1','sv/sv02/004','sv/sv04.5/001','swsh/swsh1/1','sv/sv01/001'];
- const cards=[examples[locale]];
- if(batch.checked)for(const path of paths){
+ const cards=challenge?[]:[examples[locale]];
+ if(challenge||batch.checked)for(const path of (challenge?extraSeries[locale]:paths)){
   const [,set,num]=path.split('/');
   cards.push([set+'-'+num,locale+'/'+path]);
  }
@@ -105,7 +118,7 @@ go.onclick=async()=>{
  draw(0);state.textContent='Préparation du moteur…';
  let ok=0,wrong=0,strong=0,seen=0,skipped=0,photo,blank=false;
  try{
-  job.worker=new Worker('scanner/worker.js?jp=20261010&editions=1&v=2.8');
+  job.worker=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=2.9');
   const summary=await request(job,'init',{lang:locale});
   $('#result').textContent=summary.count+' entrées';
   for(const [index,[expected,path]] of cards.entries()){

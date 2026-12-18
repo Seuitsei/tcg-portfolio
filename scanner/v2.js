@@ -420,7 +420,7 @@ async function prepareEngine(){
   if(!engine||language!==lang.value){
     engine?.terminate();
     engine=null;
-    engine=new Worker('scanner/worker.js?jp=20261010&editions=1&v=2.8');
+    engine=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=2.9');
     language=lang.value;
     if(!armed&&!preloading)hint.textContent='Préparation du catalogue…';
     status.textContent='Chargement des références…';

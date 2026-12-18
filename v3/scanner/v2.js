@@ -145,7 +145,19 @@ auto.onclick=()=>{
   status.textContent='Auto · stabilise la carte';
 };
 lang.onchange=()=>disarm();
+// Also watch local changes such as a hand covering a corner.
 function changed(a,b){
+  const width=120;
+  if(a.length!==b.length)return true;
+  if(a.length===width*168*4){
+    const tiles=new Float64Array(12);
+    for(let y=0;y<168;y+=2)for(let x=0;x<width;x+=2){
+      const i=(y*width+x)*4;
+      const diff=(Math.abs(a[i]-b[i])+2*Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]))/4;
+      tiles[Math.floor(y/42)*3+Math.floor(x/40)]+=diff;
+    }
+    if(tiles.some(v=>v>420*32))return true;
+  }
   let delta=0;
   for(let i=1;i<a.length;i+=16)delta+=Math.abs(a[i]-b[i]);
   return delta>12*Math.ceil(a.length/16);
@@ -157,6 +169,7 @@ function strongId(result){
 function observe(sample,advice){
   if(!armed)return;
   const now=performance.now();
+  if(focusing||now<settleUntil){clearSequence();return}
   if(now-lastObserved>950)clearSequence();
   lastObserved=now;
   if(advice!=='ok'||video.currentTime<=lastTime||!Number.isFinite(video.currentTime)){
@@ -218,6 +231,7 @@ async function checkPreview(token,sequence){
   }finally{checking=false}
 }
 
+function cameraCaps(active){try{return active?.getCapabilities?.()||{}}catch{return {}}}
 function controls(){
   if(folio)folio.camera(!!stream,busy,opening);
   if(library)$('#catalog').disabled=busy||opening;
@@ -229,10 +243,48 @@ function controls(){
   $('#album').disabled=busy||opening;
   lang.disabled=busy||opening||!!demo;
   $('#grid').disabled=busy;
-  torch.disabled=busy||!track?.getCapabilities?.().torch;
+  torch.disabled=busy||!cameraCaps(track).torch;
   tools.hidden=busy||!track||!tools.childElementCount;
 }
+let settleUntil=0, retryAt=0, focusing=false;
+function settleCamera(){
+  if(armed)clearSequence();
+  adviceCount=0;
+  settleUntil=performance.now()+450;
+}
+async function requestFocus(active,point){
+  if(!active||active!==track||focusing||busy)return;
+  focusing=true;
+  const token=session;
+  settleCamera();
+  retryAt=performance.now()+4500;
+  try{
+    const caps=cameraCaps(active);
+    const settings=active.getSettings?.()||{};
+    const controls=[];
+    if(point)controls.push({pointsOfInterest:[point]});
+    for(const key of ['focusMode','exposureMode','whiteBalanceMode']){
+      const modes=caps[key]||[];
+      if(modes.includes('continuous'))controls.push({[key]:'continuous'});
+      else if(key!=='whiteBalanceMode'&&modes.includes('single-shot'))controls.push({[key]:'single-shot'});
+    }
+    if(!controls.length)return false;
+    for(const key of ['zoom','torch'])if(settings[key]!=null&&caps[key])controls.push({[key]:settings[key]});
+    let timeout;
+    try{
+      await Promise.race([active.applyConstraints({advanced:controls}),new Promise((_,reject)=>{
+        timeout=setTimeout(()=>reject(Error('Réglage trop long')),1800);
+      })]);
+    }finally{clearTimeout(timeout)}
+    return active===track&&token===session;
+  }catch{return false}
+  finally{
+    if(token===session){focusing=false;settleCamera()}
+  }
+}
 function closeCamera(){
+  settleUntil=retryAt=0;focusing=false;
+  clearTimeout(focusTimer);
   disarm();
   clearInterval(previewTimer);
   session++;
@@ -283,7 +335,7 @@ start.onclick=async()=>{
     if(!simulation)await configureCamera(active,()=>session===token);
     if(token!==session)return;
     track=active;
-    const range=active.getCapabilities?.().zoom;
+    const range=cameraCaps(active).zoom;
     if(range){
       const values=[1,1.5,2,3].filter(x=>x>=range.min&&x<=range.max);
       if(values.length>1)for(const zoom of values){
@@ -312,10 +364,11 @@ function syncSettings(active){
   for(const button of tools.children)button.setAttribute('aria-pressed',String(Math.abs(settings.zoom-Number(button.dataset.zoom))<0.05));
 }
 async function adjust(active,change){
-  if(armed)clearSequence();
+  settleCamera();
   try{
     await active.applyConstraints({advanced:[change]});
     if(active!==track)return;
+    settleCamera();
     syncSettings(active);
     const key=Object.keys(change)[0];
     if(active.getSettings()[key]!==change[key])throw Error();
@@ -344,13 +397,14 @@ $('#view').onclick=async e=>{
   if(armed)clearSequence();
   const active=track,rect=video.getBoundingClientRect();
   if(!navigator.mediaDevices.getSupportedConstraints?.().pointsOfInterest){
-    hint.textContent='Mise au point tactile indisponible dans ce navigateur';
+    const ok=await requestFocus(active);
+    if(active===track&&!busy)hint.textContent=ok?'Réglages automatiques redemandés':'Mise au point tactile indisponible dans ce navigateur';
     return;
   }
   const {x,y}=mapping(video.videoWidth,video.videoHeight,rect);
   const point={x:x(e.clientX)/video.videoWidth,y:y(e.clientY)/video.videoHeight};
   try{
-    await active.applyConstraints({advanced:[{pointsOfInterest:[point]}]});
+    if(!await requestFocus(active,point))throw Error();
     if(active!==track||busy)return;
     const mark=$('#reticle');
     mark.style.left=e.clientX-rect.left+'px';
@@ -359,7 +413,7 @@ $('#view').onclick=async e=>{
     clearTimeout(focusTimer);
     focusTimer=setTimeout(()=>mark.hidden=true,900);
     hint.textContent='Zone de mise au point demandée';
-  }catch{hint.textContent='Mise au point tactile indisponible'}
+  }catch{if(track===active&&!busy)hint.textContent='Mise au point tactile indisponible'}
 };
 
 function request(type,data,transfer=[]){
@@ -529,7 +583,12 @@ async function run(getSource,id=''){
     hint.textContent=error.message||'Photo illisible. Réessaie.';
   }
 }
-// Sample the guide interior. These are capture hints, never recognition gates.
+// An exposed, detailed frame outranks a darker or clipped one even with fewer edges.
+function preferFrame(old,next){
+  if(!old)return true;
+  if((old.advice==='ok')!==(next.advice==='ok'))return next.advice==='ok';
+  return next.score>old.score*1.05;
+}
 function frameQuality({data,width,height}){
   let light=0,white=0,detail=0;
   const stride=width*4;
@@ -572,6 +631,14 @@ function startPreview(){
       observe(pixels,advice);
       adviceCount=advice===previousAdvice?adviceCount+1:1;
       previousAdvice=advice;
+      if(!simulation&&!busy&&!focusing&&adviceCount>=5&&performance.now()>=retryAt&&
+          (advice==='soft'||advice==='dark')){
+        const modes=cameraCaps(track)[advice==='soft'?'focusMode':'exposureMode'];
+        if(modes?.includes('single-shot')&&!modes.includes('continuous')){
+          hint.textContent=advice==='soft'?'Mise au point en cours…':'Réglage de la lumière…';
+          void requestFocus(track);
+        }
+      }
       if(!busy&&adviceCount>=3&&hint.textContent!==guidance[advice])hint.textContent=guidance[advice];
     }catch{disarm('Aperçu indisponible · utilise le bouton manuel');clearInterval(previewTimer)}
   },320);
@@ -604,7 +671,7 @@ async function captureCard(){
   const ctx=sample.getContext('2d',{willReadFrequently:true});
   const deadline=performance.now()+150;
   hint.textContent='Garde la carte immobile…';
-  let high=-1;
+  let winner=null;
   for(let n=0;n<3;n++){
     if(n){
       if(performance.now()>=deadline)break;
@@ -612,20 +679,21 @@ async function captureCard(){
       if(token!==session)throw Error('Capture interrompue.');
       if(video.readyState<2||video.videoWidth!==w||video.videoHeight!==h||performance.now()>deadline)break;
     }
-    let score;
+    let quality;
     try{
       ctx.drawImage(video,x+width*.15,y+height*.15,width*.7,height*.7,0,0,sample.width,sample.height);
-      score=frameQuality(ctx.getImageData(0,0,sample.width,sample.height)).score;
+      quality=frameQuality(ctx.getImageData(0,0,sample.width,sample.height));
     }catch{
       if(!n)return [video,area];
       break;
     }
     // Keep the frame at shutter time when the difference is negligible.
-    if(score>high*1.05){
+    if(preferFrame(winner,quality)){
       output.drawImage(video,...area,0,0,best.width,best.height);
-      high=score;
+      winner=quality;
     }
   }
+  if(checkId&&winner&&winner.advice!=='ok')throw Error(guidance[winner.advice]+' · relance Auto');
   return [best,[0,0,best.width,best.height]];
 }
 snap.onclick=()=>run(captureCard);

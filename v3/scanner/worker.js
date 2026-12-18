@@ -1,5 +1,5 @@
 'use strict';
-importScripts('vision.js?v=20261217-24','reference-packs.js?v=20261217-27','detail-index.js?v=20261009-11');
+importScripts('vision.js?v=312','reference-packs.js?v=20261217-27','detail-index.js?v=20261009-11');
 const JAPANESE_TEST=typeof location!=='undefined'&&new URLSearchParams(location.search).get('jp')==='20261010',JP_ROOT=JAPANESE_TEST?'data/japanese-test/':'data/';
 const CHECK_REPRINTS=typeof location!=='undefined'&&new URLSearchParams(location.search).get('editions')==='1';
 const CHECK_GLARE=typeof location!=='undefined'&&new URLSearchParams(location.search).get('glare')==='1';
@@ -256,7 +256,7 @@ async function analyse(data){
  try{
   const captured=data.alreadyCropped?null:V.capturePoints(data.points,src.cols,src.rows);
   let detailed=null;
-  let detection=data.alreadyCropped?null:captured?{points:captured}:V.detect(engine,src);
+  let detection=data.alreadyCropped?null:captured?{points:captured}:V.detect(engine,src,data.camera===true);
   if(!data.alreadyCropped&&(data.manual||!detection)){const details=await locateCard(src,JAPANESE_TEST&&lang==='ja');if(details){detailed=details;detection={points:V.capturePoints(details.points,src.cols,src.rows)};}}
   if(data.alreadyCropped){card=new engine.Mat();engine.resize(src,card,new engine.Size(V.WIDTH,V.HEIGHT),0,0,engine.INTER_AREA);}
   else if(detection)card=V.warp(engine,src,detection.points);

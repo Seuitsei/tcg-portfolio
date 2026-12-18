@@ -115,6 +115,7 @@ if(library){
 const auto=$('#auto')||document.createElement('button');
 let lastObserved=0,abortPreview=null;
 let armed=false,epoch=0,motion=0,anchor,steady=0,lastTime=-1;
+let cameraStill=false;
 let expected='',confirmed=0,misses=0,ambiguous=0,checking=false,checkId='';
 function clearSequence(){
   motion++;
@@ -207,7 +208,7 @@ async function checkPreview(token,sequence){
     ctx.drawImage(video,...area,0,0,canvas.width,canvas.height);
     const image=ctx.getImageData(0,0,canvas.width,canvas.height);
     status.textContent='Auto · vérification '+(confirmed+1)+'/3';
-    const result=await request('analyse',{image,manual:false,independent:true},[image.data.buffer]);
+    const result=await request('analyse',{image,manual:false,camera:true,independent:true},[image.data.buffer]);
     if(epoch!==token||sequence!==motion)return;
     const id=strongId(result);
     if(!id||(expected&&expected!==id)){
@@ -387,7 +388,7 @@ function mapping(width,height,rect){
 }
 function crop(width,height,rect,box){
   const {x,y}=mapping(width,height,rect);
-  const dx=box.width*.1,dy=box.height*.1;
+  const dx=box.width*.20,dy=box.height*.20;
   const left=x(Math.max(rect.left,box.left-dx)),top=y(Math.max(rect.top,box.top-dy));
   return [left,top,x(Math.min(rect.right,box.right+dx))-left,y(Math.min(rect.bottom,box.bottom+dy))-top];
 }
@@ -476,7 +477,7 @@ async function prepareEngine(){
   if(!engine||language!==lang.value){
     engine?.terminate();
     engine=null;
-    engine=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=2.9');
+    engine=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=312');
     language=lang.value;
     if(!armed&&!preloading)hint.textContent='Préparation du catalogue…';
     status.textContent='Chargement des références…';
@@ -493,7 +494,7 @@ async function scan(){
   hint.textContent='Analyse de la carte…';
   status.textContent='Recherche des correspondances…';
   const before=performance.now();
-  const result=await request('analyse',{image,manual:true,alreadyCropped:false,independent:true},[image.data.buffer]);
+  const result=await request('analyse',{image,manual:true,camera:cameraStill,alreadyCropped:false,independent:true},[image.data.buffer]);
   if(checkId&&strongId(result)!==checkId){
     result.kind=result.candidates?.length?'candidates':'reject';
     result.reason='La capture finale ne confirme pas les trois lectures. Vérifie la carte.';
@@ -576,6 +577,7 @@ async function run(getSource,id=''){
   controls();
   try{
     const [source,area]=await getSource();
+    cameraStill=getSource===captureCard;
     freeze(source,area);
     await analyseStill();
   }catch(error){
@@ -681,7 +683,7 @@ async function captureCard(){
     }
     let quality;
     try{
-      ctx.drawImage(video,x+width*.15,y+height*.15,width*.7,height*.7,0,0,sample.width,sample.height);
+      ctx.drawImage(video,x+width*.2,y+height*.2,width*.6,height*.6,0,0,sample.width,sample.height);
       quality=frameQuality(ctx.getImageData(0,0,sample.width,sample.height));
     }catch{
       if(!n)return [video,area];

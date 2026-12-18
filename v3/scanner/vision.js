@@ -47,7 +47,36 @@ function rankVectors(queries,entries,limit=16){
  }
  return best;
 }
-function detect(cv,source){
+// Estimate each straight side away from the rounded corners, then intersect
+// adjacent lines. Keep the polygon if any side lacks support or moves too far.
+function fitCorners(pts,border,w,h){
+ const lines=[];
+ for(let i=0;i<4;i++){
+  const a=pts[i],b=pts[(i+1)%4],len=Math.hypot(b.x-a.x,b.y-a.y);
+  const ux=(b.x-a.x)/len,uy=(b.y-a.y)/len;
+  let n=0,s=0,z=0,ss=0,sz=0,zz=0,mask=0;
+  for(let k=0;k<border.length;k+=2){
+   const x=border[k]-a.x,y=border[k+1]-a.y,t=x*ux+y*uy,d=y*ux-x*uy;
+   if(t<len*.12||t>=len*.88||Math.abs(d)>Math.max(4,len*.045))continue;
+   n++;s+=t;z+=d;ss+=t*t;sz+=t*d;zz+=d*d;
+   mask|=1<<Math.floor(4*t/len);
+  }
+  if(mask!==15||n<len*.42||ss*n<=s*s)return pts;
+  const m=(n*sz-s*z)/(n*ss-s*s),c=(z-m*s)/n;
+  if(Math.abs(m)>.09||(zz-m*sz-c*z)/n>2.25)return pts;
+  lines.push({x:a.x-uy*c,y:a.y+ux*c,u:ux-uy*m,v:uy+ux*m,len});
+ }
+ const result=[];
+ for(let i=0;i<4;i++){
+  const a=lines[i],b=lines[(i+3)%4],det=a.u*b.v-a.v*b.u;
+  if(Math.abs(det)<.75)return pts;
+  const t=((b.x-a.x)*b.v-(b.y-a.y)*b.u)/det,x=a.x+a.u*t,y=a.y+a.v*t;
+  if(x<1||y<1||x>w-2||y>h-2||Math.hypot(x-pts[i].x,y-pts[i].y)>.065*Math.min(a.len,b.len))return pts;
+  result.push({x,y});
+ }
+ return result;
+}
+function detect(cv,source,refine=false){
  const scale=Math.min(1,480/source.cols,640/source.rows),small=new cv.Mat(),gray=new cv.Mat(),blur=new cv.Mat(),edges=new cv.Mat();
  let best=null;
  try{
@@ -58,7 +87,7 @@ function detect(cv,source){
    const contours=new cv.MatVector(),hierarchy=new cv.Mat(),kernel=cv.Mat.ones(3,3,cv.CV_8U);
    try{
     if(pass===0)cv.morphologyEx(edges,edges,cv.MORPH_CLOSE,kernel);
-    cv.findContours(edges,contours,hierarchy,cv.RETR_LIST,cv.CHAIN_APPROX_SIMPLE);
+    cv.findContours(edges,contours,hierarchy,cv.RETR_LIST,refine?cv.CHAIN_APPROX_NONE:cv.CHAIN_APPROX_SIMPLE);
     for(let i=0;i<contours.size();i++){
      const contour=contours.get(i),poly=new cv.Mat(),hull=new cv.Mat();
      try{
@@ -76,8 +105,9 @@ function detect(cv,source){
       let maxCos=0;for(let j=0;j<4;j++){const p=pts[j],a=pts[(j+3)%4],b=pts[(j+1)%4];maxCos=Math.max(maxCos,Math.abs(((a.x-p.x)*(b.x-p.x)+(a.y-p.y)*(b.y-p.y))/(Math.hypot(a.x-p.x,a.y-p.y)*Math.hypot(b.x-p.x,b.y-p.y))));}
       if(maxCos>.52)continue;
       const cx=pts.reduce((s,p)=>s+p.x,0)/4/small.cols,cy=pts.reduce((s,p)=>s+p.y,0)/4/small.rows;
-      const score=fraction*1.7-Math.abs(Math.log(ratio/(63/88)))*.23-Math.hypot(cx-.5,cy-.5)*.2;
-      if(!best||score>best.score)best={score,fraction,points:pts.map(p=>({x:p.x/scale,y:p.y/scale})),ratio};
+      // Adaptive thresholding can form a wider halo around a crisp edge.
+      const score=fraction*1.7-(refine&&pass===1 ? .22 : 0)-Math.abs(Math.log(ratio/(63/88)))*.23-Math.hypot(cx-.5,cy-.5)*.2;
+      if(!best||score>best.score)best={score,fraction,points:(refine?fitCorners(pts,contour.data32S,small.cols,small.rows):pts).map(p=>({x:refine?(p.x+.5)*source.cols/small.cols-.5:p.x/scale,y:refine?(p.y+.5)*source.rows/small.rows-.5:p.y/scale})),ratio};
      }finally{dispose(contour,poly,hull);}
     }
    }finally{dispose(contours,hierarchy,kernel);}

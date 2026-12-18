@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="fr"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0e1014"><title>Tests de reconnaissance · Scanner V2</title>
+<meta name="theme-color" content="#0e1014"><title>Tests de reconnaissance · Scanner V3.1.0</title>
 <style>
 *{box-sizing:border-box}body{margin:auto;max-width:660px;padding:24px 18px 48px;background:#0e1014;color:white;font:16px/1.45 system-ui,sans-serif}
 a,b{color:#bcff78}a{text-decoration:none}h1{font-size:clamp(24px,6vw,32px);line-height:1.15;letter-spacing:-.03em}
@@ -15,18 +15,25 @@ progress{accent-color:#bcff78;width:100%;height:8px}
 article{border-top:1px solid #343943;padding:14px 0}
 em{display:block;font-style:normal;color:#ffcb88}
 #stop{background:#ffcb88}#result{color:white;font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:9px 0;text-align:right;border-bottom:1px solid #343943}td:first-child,th:first-child{text-align:left}
+#metrics{margin:18px 0;padding:14px;background:#191c23;border-radius:16px}#delta{white-space:pre-line}input[type=file]{max-width:100%;margin-top:10px}#totals{font-size:14px}h2{font-size:19px}
 </style><link rel="stylesheet" href="scanner/compare.css?v=1"></head>
 <body>
 <a href="index.html">← Scanner</a>
-<h1>Tests de reconnaissance</h1>
+<h1>Tests de reconnaissance <small>V3.1.0</small></h1>
 <p><a href="index.html?demo=auto&amp;v=2.9">Tester la capture automatique sans caméra →</a></p>
 <small>Le test Auto simule un mouvement après une première lecture forte. La série doit recommencer avant le déclenchement.</small>
 <h2>Tests sur image fixe</h2>
-<p>Cinq vues par carte et un fond vide. Le lot étendu teste plusieurs cartes successivement. Aucune photo personnelle ni caméra. Le premier chargement peut être volumineux.</p>
+<p>Sept vues par carte, dont deux niveaux de flou, et un fond vide. Le lot étendu teste plusieurs cartes successivement. Aucune photo personnelle ni caméra. Le premier chargement peut être volumineux.</p>
 <label><input id="batch" type="checkbox"> Lot étendu (plusieurs minutes)</label><p><a id="series" href="scanner-test.html?series=2">Tester trois autres séries avec un reflet différent →</a></p><nav><select id="lang" aria-label="Langue"><option value="fr">Français</option><option value="ja">Japonais</option><option value="en">Anglais</option></select>
 <button id="go">Lancer les tests</button><button id="stop" hidden>Arrêter</button></nav>
 <section><canvas width="540" height="720" aria-label="Image en cours de test"></canvas>
-<div style="flex:1;min-width:0"><div id="state" role="status">Prêt pour 6 tests</div><progress max="6" value="0"></progress></div></section>
-<p id="result"></p><button id="report" hidden>Exporter les résultats JSON</button><div id="rows"></div>
+<div style="flex:1;min-width:0"><div id="state" role="status">Prêt pour 8 tests</div><progress max="8" value="0"></progress></div></section>
+<p id="result"></p><button id="report" hidden>Exporter les résultats JSON</button><div id="metrics" hidden>
+<h2>Résultats par condition</h2><table><thead><tr><th>Vue</th><th>En tête</th><th>Médiane</th></tr></thead><tbody id="groups"></tbody></table>
+<p id="totals"></p><small>Les temps incluent le chargement des références pendant l’analyse. Pour comparer la vitesse, garde le même appareil, la même connexion et les mêmes conditions de cache.</small>
+<h2>Comparer avec un essai précédent</h2>
+<label>Rapport JSON du même lot et de la même langue, à partir de la V3.1.0<input type="file" id="compareFile" accept=".json,application/json"></label>
+<p id="delta" role="status"></p></div><div id="rows"></div>
 <small>Les tests utilisent des images de référence du catalogue TCGdex. Ils permettent de vérifier le fonctionnement du moteur sur cet appareil. Ils ne mesurent pas la précision sur de vraies cartes.</small>
-<script type="module" src="scanner/lab.js?v=5"></script></body></html>
+<script type="module" src="scanner/lab.js?v=310"></script></body></html>

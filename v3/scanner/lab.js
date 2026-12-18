@@ -9,10 +9,10 @@ const extraSeries={
 };
 if(challenge){
  $('#batch').parentElement.hidden=true;
- $('#state').textContent='Deuxième lot · 3 cartes, 16 essais';
+ $('#state').textContent='Deuxième lot · 3 cartes, 22 essais';
  $('#series').href='scanner-test.html';
  $('#series').textContent='Retour au lot principal';
- $('progress').max=16;
+ $('progress').max=22;
 }
 const examples={
  fr:['base1-4','fr/base/base1/4'],
@@ -35,7 +35,7 @@ function offerReport(report){
   link.href=url;link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
  };
 }
-const tests=['Sans carte','Nette','Inclinée','Faible lumière','Reflet','Partiellement masquée'];
+const tests=['Sans carte','Nette','Inclinée','Faible lumière','Reflet','Partiellement masquée','Flou léger','Flou marqué'];
 let active,seq=0;
 function draw(mode,image){
  ctx.fillStyle='#414751';
@@ -53,6 +53,24 @@ function draw(mode,image){
  }
  if(mode===5){ctx.fillStyle='#ab8165';ctx.fillRect(-207,128,172,161)}
  ctx.restore();
+ // Two separable box passes. Identical pixel radius on browsers without Canvas filters.
+ if(mode>=6){
+  const frame=ctx.getImageData(0,0,540,720),a=frame.data,b=new Uint8ClampedArray(a.length);
+  const radius=mode===6?2:6;
+  function pass(src,dst,n,lines,step,stride){
+   for(let l=0;l<lines;l++)for(let c=0;c<4;c++){
+    const offset=l*stride+c,at=x=>src[offset+Math.max(0,Math.min(n-1,x))*step];
+    let sum=0;
+    for(let i=-radius;i<=radius;i++)sum+=at(i);
+    for(let x=0;x<n;x++){
+     dst[offset+x*step]=sum/(2*radius+1);
+     sum+=at(x+radius+1)-at(x-radius);
+    }
+   }
+  }
+  for(let i=0;i<2;i++){pass(a,b,540,720,4,2160);pass(b,a,720,540,2160,4)}
+  ctx.putImageData(frame,0,0);
+ }
 }
 function request(job,type,data,transfer=[]){
  const id=++seq;
@@ -101,9 +119,10 @@ stop.onclick=cancel;
 window.addEventListener('pagehide',cancel);
 go.onclick=async()=>{
  if(active)return;
+ $("#metrics").hidden=true;
  const job=active={controller:new AbortController()};
  const batch=$('#batch'),locale=lang.value;
- const report={version:'2.9',series:challenge?'additional':batch.checked?'extended':'quick',language:locale,source:'TCGdex / vues simulées',started:new Date().toISOString(),rows:[]};
+ const report={version:'3.1.0',protocol:'v31-7',engine:'2.9',browser:navigator.userAgent,series:challenge?'additional':batch.checked?'extended':'quick',language:locale,source:'TCGdex / vues simulées',started:new Date().toISOString(),rows:[]};
  $('#report').hidden=true;
  const paths=locale==='ja'?['S/S12a/001','S/S12a/050','S/S12a/100','S/S12a/150','S/S12a/200']:
    ['base/base1/5','base/base1/25','xy/g1/3','xy/xy2/1','sv/sv02/004','sv/sv04.5/001','swsh/swsh1/1','sv/sv01/001'];
@@ -119,7 +138,9 @@ go.onclick=async()=>{
  let ok=0,wrong=0,strong=0,seen=0,skipped=0,photo,blank=false;
  try{
   job.worker=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=2.9');
+  const initStart=performance.now();
   const summary=await request(job,'init',{lang:locale});
+  report.initMs=Math.round(performance.now()-initStart);report.catalog=summary.count;
   $('#result').textContent=summary.count+' entrées';
   for(const [index,[expected,path]] of cards.entries()){
    if(job.stopped)break;
@@ -139,7 +160,7 @@ go.onclick=async()=>{
        report.rows.push({expected,verdict:'skipped',views:tests.slice(1)});
        skipped+=tests.length-1;
        bar.value+=tests.length-1;
-       line(mode,false,expected+' · Référence indisponible','Cinq essais ignorés.');
+       line(mode,false,expected+' · Référence indisponible','Sept essais ignorés.');
       }
       break;
      }finally{clearTimeout(timer)}
@@ -181,8 +202,40 @@ go.onclick=async()=>{
   report.planned=bar.max;
   report.notRun=skipped+bar.max-bar.value;
   offerReport(report);
+  present(report);
   photo?.close();
   job.worker?.terminate();
   active=null;go.hidden=lang.disabled=batch.disabled=false;stop.hidden=true;
  }
 };
+
+import {summarize,compare} from './metrics.js?v=310';
+function present(report){
+ const box=$('#metrics'),s=summarize(report);
+ box.hidden=false;
+ const ms=x=>x===null?'—':x.toLocaleString('fr-FR')+' ms';
+ $('#totals').textContent='Dans les 3 premières propositions : '+s.top3+' / '+s.count+
+  ' · Médiane : '+ms(s.median)+' · 95ᵉ percentile : '+ms(s.p95)+' · Initialisation : '+ms(report.initMs??null);
+ $('#groups').replaceChildren();
+ for(const v of s.views){
+  const row=document.createElement('tr');
+  for(const label of [v.view,v.first+' / '+v.count,ms(v.median)]){
+   const cell=document.createElement('td');cell.textContent=label;row.append(cell)
+  }
+  $('#groups').append(row)
+ }
+ $('#compareFile').value='';
+ $('#delta').textContent=s.incomplete?'Test incomplet. Comparaison désactivée.':'';
+ $('#compareFile').disabled=!!s.incomplete;
+ $('#compareFile').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  try{
+   if(file.size>2000000)throw Error('Fichier trop volumineux.');
+   const {before,after,changes}=compare(JSON.parse(await file.text()),report);
+   const transition=(name,k)=>name+' '+before[k]+' → '+after[k];
+   $('#delta').textContent=[transition('En tête','first'),transition('Fortes correctes','strong'),transition('Erreurs fortes','falseStrong'),
+    transition('Vues avec références indisponibles','unavailable'),transition('Médiane (ms)','median'),
+    transition('95ᵉ percentile (ms)','p95'),...changes].join('\n');
+  }catch(err){$('#delta').textContent=err instanceof SyntaxError?'JSON invalide.':err.message}
+ };
+}

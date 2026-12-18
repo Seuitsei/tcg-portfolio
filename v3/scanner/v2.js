@@ -545,7 +545,7 @@ async function prepareEngine(){
   if(!engine||language!==lang.value){
     engine?.terminate();
     engine=null;
-    engine=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=316');
+    engine=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=318');
     language=lang.value;
     if(!armed&&!preloading)hint.textContent='Préparation du catalogue…';
     status.textContent='Chargement des références…';
@@ -570,7 +570,7 @@ async function scan(){
     try{
       const primary=still.getContext('2d').getImageData(0,0,still.width,still.height);
       const alternate=second.getContext('2d').getImageData(0,0,second.width,second.height);
-      if(recoverLight(primary,alternate)){
+      if(recoverLight(primary,alignLight(primary,alternate))){
         status.textContent='Vérification des zones réfléchissantes…';
         const recovered=await analyse(primary);
         if(recovered.kind!=='reject'&&recovered.candidates?.length){
@@ -581,6 +581,18 @@ async function scan(){
     finally{second.width=second.height=0}
   }
   if(companion){companion.width=companion.height=0;companion=null}
+  if(!checkId&&result.kind==='reject'&&!result.unavailable&&!result.referenceFailures?.length){
+    const corrected=still.getContext('2d').getImageData(0,0,still.width,still.height);
+    if(reduceVeil(corrected)){
+      status.textContent='Vérification sous le voile lumineux…';
+      const retryResult=await analyse(corrected);
+      const top=retryResult.candidates?.[0];
+      if(retryResult.kind!=='reject'&&top&&!top.unverified&&top.inliers>=20&&top.coverage>=.18&&top.ratio>=.53){
+        result={...retryResult,kind:'candidates',corrected:true,
+          reason:'Contraste corrigé. Vérifie la langue, le numéro et la finition avant ajout.'};
+      }
+    }
+  }
   if(checkId&&readingKey(result)!==checkId){
     result.kind=result.candidates?.length?'candidates':'reject';
     result.reason='La capture finale ne confirme pas les trois lectures. Vérifie la carte.';
@@ -595,7 +607,7 @@ async function scan(){
   if(result.kind!=='reject'&&result.preview?.data&&result.candidates?.length){
     const compare=document.createElement('button');
     compare.className='compare-action';
-    compare.textContent=result.combined?'Comparer la vue combinée':result.candidates.length>1?'Comparer les cartes ('+result.candidates.length+')':'Comparer avec ma photo';
+    compare.textContent=result.corrected?'Comparer la vue corrigée':result.combined?'Comparer la vue combinée':result.candidates.length>1?'Comparer les cartes ('+result.candidates.length+')':'Comparer avec ma photo';
     compare.onclick=async()=>{
       try{
         const {compareCards}=await import('./compare.js?v=314');
@@ -722,6 +734,69 @@ function markGlare(spot){
 }
 // Only replace clipped highlights that moved between two nearly identical
 // frames. Both frames must show matching texture outside the highlights.
+// Estimate how far the second exposure moved using sparse texture samples.
+// Translation only. The dense edge agreement test below still has the last word.
+function alignLight(base,other){
+ const {width:w,height:h,data:a}=base,b=other.data;
+ if(w!==other.width||h!==other.height||w<100||h<100)return other;
+ const radius=Math.min(18,Math.round(Math.min(w,h)*.022));
+ const points=[];
+ for(let y=Math.floor(h*.2);y<h*.8;y+=Math.ceil(h/50))
+  for(let x=Math.floor(w*.2);x<w*.8;x+=Math.ceil(w/50)){
+   const i=(y*w+x)*4+1;
+   if(a[i]<242&&(Math.abs(a[i]-a[i+8])+Math.abs(a[i]-a[i+8*w])>14))points.push(i);
+  }
+ if(points.length<40)return other;
+ function score(dx,dy){
+  let cost=0,n=0;
+  const offset=4*(dy*w+dx);
+  for(const i of points){
+   if(b[i+offset]>=245)continue;
+   cost+=Math.min(32,Math.abs(a[i]-b[i+offset]));n++;
+  }
+  return n>=points.length*.65?cost/n:Infinity;
+ }
+ const origin=score(0,0);
+ if(origin<2)return other;
+ let best=origin,dx=0,dy=0;
+ for(let y=-radius;y<=radius;y++)for(let x=-radius;x<=radius;x++){
+  const d=score(x,y);
+  if(d<best){best=d;dx=x;dy=y}
+ }
+ if(best>8||best>=origin*.72)return other;
+ const out=new Uint8ClampedArray(b.length);
+ const start=Math.max(0,-dx),end=Math.min(w,w-dx);
+ for(let y=Math.max(0,-dy);y<Math.min(h,h-dy);y++){
+  const row=4*((y+dy)*w+dx);
+  out.set(b.subarray(row+4*start,row+4*end),4*(y*w+start));
+ }
+ return {width:w,height:h,data:out};
+}
+
+// On a rejected frame only, estimate a neutral veil from the low tail of
+// the channel minima. Apply one bounded curve to all three channels.
+function reduceVeil({data,width:w,height:h}){
+ if(w<100||h<100)return false;
+ const hist=new Uint32Array(256);
+ let total=0,light=0,clipped=0;
+ const step=Math.max(1,Math.floor(Math.min(w,h)/160));
+ for(let y=Math.floor(h*.16);y<h*.84;y+=step)for(let x=Math.floor(w*.16);x<w*.84;x+=step){
+  const i=4*(y*w+x),v=Math.min(data[i],data[i+1],data[i+2]);
+  hist[v]++;total++;light+=v;if(v>=249)clipped++;
+ }
+ function percentile(f){
+  let n=0;
+  for(let i=0;i<256;i++)if((n+=hist[i])>=f*total)return i;
+ }
+ const floor=percentile(.012),range=percentile(.96)-floor;
+ if(floor<54||range<36||light<total*122||clipped>total*.24)return false;
+ const black=Math.min(162,floor-6),lut=new Uint8ClampedArray(256);
+ for(let i=0;i<256;i++)lut[i]=(i-black)*255/(255-black);
+ for(let i=0;i<data.length;i+=4){
+  data[i]=lut[data[i]];data[i+1]=lut[data[i+1]];data[i+2]=lut[data[i+2]];
+ }
+ return true;
+}
 function recoverLight(base,other){
   const {width:w,height:h,data:a}=base,b=other.data;
   if(w!==other.width||h!==other.height||w<100||h<100)return false;
@@ -778,6 +853,10 @@ function preferFrame(old,next){
   if((old.advice==='ok')!==(next.advice==='ok'))return next.advice==='ok';
   if(old.spot&&!next.spot&&next.score>=old.score*.8)return true;
   if(!old.spot&&next.spot&&next.score<=old.score*1.25)return false;
+  if(old.spot&&next.spot){
+    if(next.spot.fraction<old.spot.fraction*.68&&next.score>=old.score*.85)return true;
+    if(old.spot.fraction<next.spot.fraction*.68&&old.score>=next.score*.85)return false;
+  }
   return next.score>old.score*1.05;
 }
 function frameQuality({data,width,height}){
@@ -867,10 +946,10 @@ async function captureCard(){
   sample.width=180;
   sample.height=252;
   const ctx=sample.getContext('2d',{willReadFrequently:true});
-  const deadline=performance.now()+150;
+  let deadline=performance.now()+150;
   hint.textContent='Garde la carte immobile…';
   let winner=null,extra=null;
-  for(let n=0;n<3;n++){
+  for(let n=0;n<3||(!checkId&&winner?.spot&&n<6);n++){
     if(n){
       if(performance.now()>=deadline)break;
       await waitFrame(deadline-performance.now());
@@ -883,6 +962,7 @@ async function captureCard(){
       const patch=ctx.getImageData(0,0,sample.width,sample.height);
       quality=frameQuality(patch);
       quality.spot=highlight(patch);
+      if(!n&&quality.spot&&!checkId)deadline+=130;
     }catch{
       if(!n)return [video,area];
       break;

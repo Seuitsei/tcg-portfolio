@@ -357,6 +357,16 @@ async function comparePrints(card,candidates,entry,rivals){
  if(choice===1)candidates.unshift(...candidates.splice(index,1));
  return choice!==-1;
 }
+function reflectedImport(result){
+ const a=result.candidates?.[0],glare=result.quality?.glare;
+ if(result.kind==='reject'||!a||a.unverified||!(glare>=.025&&glare<=.24))return false;
+ if(!(a.inliers>=24&&a.ratio>=.65&&a.coverage>=.22&&a.referenceCoverage>=.22))return false;
+ const corners=a.corners;
+ return corners?.length===4&&[0,2].some(turn=>corners.every(({x,y},i)=>{
+  const k=(i+turn)%4;
+  return Math.hypot(x-Number(k===1||k===2),y-Number(k>1))<.09;
+ }));
+}
 async function analyse(data){
  // Only try the whole image for manual imports near the physical card ratio.
  if(data.imported&&data.manual&&!data.camera&&!data.alreadyCropped&&
@@ -365,6 +375,11 @@ async function analyse(data){
   const first=full.candidates?.[0];
   if(full.kind!=='reject'&&first?.inliers>=20&&first.coverage>=.18&&first.ratio>=.53&&first.distance<=.36){
    return {...full,reason:'Image sans marge. '+full.reason};
+  }
+  // Clipped bands can dominate the colour descriptor even when the
+  // printed details map back to all four image corners. Manual review only.
+  if(reflectedImport(full)){
+   return {...full,kind:'candidates',reason:'Reflet marqué. Compare le numéro et le logo de la série.'};
   }
   checkAnalysis();
  }

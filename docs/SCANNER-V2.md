@@ -71,3 +71,43 @@ Chromium sans GPU, images TCGdex, cinq transformations par référence. Le lot f
 Les trois fonds vides ont été rejetés. Aucun essai ignoré. Sur les 120 vues, 98 bonnes réponses en tête, dont 36 fortes. Seulement 13 sur 24 avec reflet. Les mesures ne représentent ni 120 cartes indépendantes ni un taux de réussite sur téléphone. Les tests Auto sur vidéo simulée, mouvement compris, ont pris 5,2 s en français, 7,5 s en japonais et 6,3 s en anglais. La reprise manuelle a fonctionné dans les trois langues.
 
 Cas à reprendre : Chenipan g1-3 et xy2-1 en français, sv02-004 et sv04.5-001 en anglais. Le second essai ciblé de g1-3 après tri des alternatives retrouve la bonne édition dans les cinq listes, dont une seule en tête. Priorités suivantes : fiabiliser le recadrage avec reflet, comparer les zones du numéro et du logo sur les rééditions, élargir les séries japonaises et mesurer sur des photos indépendantes. Ne pas assouplir les conditions Auto à partir de ces seules données.
+
+## 02.9 — Reflets et détails imprimés
+
+La V2 active ces fonctions avec `glare=1` dans le worker. Les autres pages conservent leur chemin habituel.
+
+- Si le meilleur descripteur est éloigné (distance > 0,38) et que plus de 0,5 % des pixels sont presque blancs, la recherche compare les différences de couleur et les variations horizontales et verticales sur les deux grilles de l’image, dans les deux orientations habituelles. Elle peut proposer quatre références supplémentaires. La vérification géométrique reste obligatoire. Un gagnant ajouté uniquement par cette recherche doit être confirmé.
+- Pour une capture finale à confirmer avec une seule réédition très proche, le moteur compare les zones imprimées dans les coins inférieurs. Il choisit le détail qui distingue le mieux les deux références, puis cherche ce détail sur la capture avec une tolérance de trois pixels. Deux avis contradictoires, des coins illisibles ou une référence absente laissent le classement intact. Le code compare des motifs visuels sans transcrire les caractères.
+- La comparaison ne lance aucun ajout et ne produit jamais de correspondance forte. Elle se limite aux références TCGdex dans la bonne langue. Le téléchargement des deux références se fait en parallèle, avec un délai de deux secondes par image. Au maximum huit images de référence sont conservées en mémoire pour cette comparaison.
+
+### Reproduire les essais
+
+Dans `scanner-test.html`, cocher **Lot étendu** et tester les trois langues. Le lien **Tester trois autres séries** ouvre `scanner-test.html?series=2`. Ce lot supplémentaire utilise une inclinaison de −0,21 radian et une autre direction de reflet. Il porte sur swsh4, base2 et sv03.5 en français et anglais, SV2a, S11 et SV1S en japonais. Chaque lot comprend aussi un essai sans carte par langue. Utiliser **Exporter les résultats JSON** pour garder les identifiants, verdicts et délais.
+
+Sous Bash et Node 24, depuis la racine du dépôt :
+
+```sh
+node --test tests/{auto-v2,catalog-v2,frame-quality,rank-vectors,lab,pack-v2,queue-v2,glare-v2}.cjs tests/{compare-v2,demo-v2,editions-v2}.mjs
+node tests/glare-retrieval.cjs
+```
+
+La seconde commande nécessite les fichiers binaires du catalogue. Ce test isole la sélection initiale sur 100 vecteurs par langue, sans caméra ni vérification géométrique. Il applique un reflet synthétique à différentes positions et orientations directement sur les grilles. Sur les 300 cas, la bonne référence est présente 148 fois parmi les 16 premières propositions classiques, 158 fois en portant simplement la liste à 20, et 294 fois avec la recherche complémentaire (jusqu’à 20 propositions). Ces chiffres mesurent uniquement la présence dans une liste.
+
+### Résultats du 18 décembre 2026
+
+Chromium sans GPU, moteur du commit `89bdb8a`, essais manuels simulés. Le [relevé détaillé](../tests/scanner-2.9-results.csv) contient les 165 vues et six fonds vides. Les identifiants internes des rejets sont conservés à des fins de diagnostic et ne sont pas proposés à l’utilisateur.
+
+| Lot | Langue | Bonne carte en tête | Dont fortes | Avec reflet, en tête | Médiane par vue |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Étendu | FR | 43/45 | 12 | 7/9 | 708 ms |
+| Étendu | JP | 29/30 | 12 | 6/6 | 2 608 ms |
+| Étendu | EN | 41/45 | 12 | 7/9 | 754 ms |
+| Supplémentaire | FR | 15/15 | 8 | 3/3 | 840 ms |
+| Supplémentaire | JP | 15/15 | 8 | 3/3 | 2 787 ms |
+| Supplémentaire | EN | 15/15 | 8 | 3/3 | 863 ms |
+
+Sur le même lot étendu, la bonne référence arrive en tête 113 fois sur 120 (98 en 02.8), dont 20 sur 24 avec reflet (13 auparavant). Les 36 résultats forts du lot sont corrects dans les deux versions. Le progrès porte sur les propositions à confirmer. Les 45 vues supplémentaires ont été choisies après les réglages et restent issues du catalogue. Les médianes excluent la préparation du moteur et incluent les éventuels téléchargements à la demande. Les essais ont été exécutés en parallèle par langue, avec des délais variables.
+
+Sur les 165 vues, 60 résultats forts corrects, 98 bonnes premières propositions à confirmer, cinq bonnes références en deuxième ou troisième position, deux rejets et aucune erreur forte. Les six fonds vides et trois rectangles synthétiques (uni, texte, motifs) ont été rejetés. Cela ne permet pas de borner le taux d’erreur sur smartphone. Les simulations vidéo Auto avec mouvement ont réussi en 5,5 s en français, 7,6 s en japonais et 6,2 s en anglais. La reprise manuelle a fonctionné dans chaque langue.
+
+Cas à revoir : xy2-1 en français avec reflet est désormais rejetée alors qu’elle arrivait en tête en 02.8. sv04.5-001 est encore rejetée avec reflet en français et confondue trois fois en anglais avec sv02-004. Restent aussi base1-25 en anglais avec reflet et S12a-050 en japonais sur vue nette. La priorité est de tester les coins sur des photos indépendantes, de réduire les délais du japonais et de traiter les cas où le numéro n’est pas exploitable.

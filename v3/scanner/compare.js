@@ -26,7 +26,8 @@ export function compareCards(preview,candidates,initial=0,onSelect=null){
  </div>
  <div class="compare-zoom"><button type="button" aria-label="Réduire">−</button><output>1×</output><button type="button" aria-label="Agrandir">+</button></div>
  <div class="compare-zoom"><button type="button" class="left-number" style="width:auto;font-size:13px">Bas gauche</button><button type="button" class="right-number" style="width:auto;font-size:13px">Bas droit</button></div>
- <small>Compare le numéro, le logo et l’année sur les deux cartes.</small>
+ <div class="compare-zoom" style="gap:8px"><button type="button" class="symbol" style="width:auto;font-size:13px" hidden>Logo sous l’illustration</button><button type="button" class="whole" style="width:auto;font-size:13px">Carte entière</button></div>
+ <small>Vérifie le numéro, le logo et l’année sur les deux cartes.</small>
  <div class="lookup" hidden>
   <input type="search" aria-label="Numéro imprimé sur la carte" placeholder="N° imprimé, ex. 004/102" maxlength="24" style="box-sizing:border-box;width:100%;margin-top:10px;padding:10px;border:1px solid #525861;border-radius:10px;background:#101215;color:white;font-size:16px">
   <small role="status"></small>
@@ -39,25 +40,30 @@ export function compareCards(preview,candidates,initial=0,onSelect=null){
  canvas.width=preview.width;canvas.height=preview.height;
  canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(preview.data),preview.width,preview.height),0,0);
  const [prev,next]=all('.compare-nav button'),[minus,plus]=all('.compare-zoom button');
- let pos=initial,zoom=1,anchor=.5;
- $('.left-number').onclick=()=>{anchor=0;scale(4)};
- $('.right-number').onclick=()=>{anchor=1;scale(4)};
+ let pos=initial,zoom=1,anchor=.5,vertical=1;
+ const classic=c=>/^base[1-6]$/.test(c.setId);
+ $('.symbol').hidden=!candidates.some(classic);
+ $('.symbol').onclick=()=>{anchor=1;vertical=.56;scale(4)};
+ $('.whole').onclick=()=>scale(1);
+ $('.left-number').onclick=()=>{anchor=.055;vertical=1;scale(4)};
+ $('.right-number').onclick=()=>{anchor=1;vertical=1;scale(4)};
  function scale(value){
   zoom=Math.min(4,Math.max(1,value));
-  if(zoom===1)anchor=.5;
+  if(zoom===1){anchor=.5;vertical=1}
+  $('.whole').disabled=zoom===1;
   dialog.style.setProperty('--magnification',zoom*100+'%');
   $('output').textContent=zoom+'×';
   minus.disabled=zoom===1;plus.disabled=zoom===4;
   for(const view of views){
    view.scrollLeft=(view.scrollWidth-view.clientWidth)*anchor;
-   view.scrollTop=view.scrollHeight-view.clientHeight;
+   view.scrollTop=(view.scrollHeight-view.clientHeight)*vertical;
   }
  }
  function show(index){
   pos=index;
   const c=candidates[pos];
   const printed=c.printedNumber||c.localId||'';
-  const display=printed&&!String(printed).includes('/')&&c.total&&c.setId!=='cel25cc'?printed+'/'+c.total:printed;
+  const display=/^\d+$/.test(printed)&&Number(c.total)>0&&c.setId!=='cel25cc'?printed+'/'+String(c.total).padStart(/^\d{3}$/.test(printed)?3:1,'0'):printed;
   $('.edition').textContent=[c.name,c.setName,c.id,display, c.referenceLang?.toUpperCase(),c.unverified?'Non vérifiée':''].filter(Boolean).join(' · ');
   $('.compare-nav span').textContent=(pos+1)+' / '+candidates.length;
   prev.disabled=pos===0;next.disabled=pos===candidates.length-1;
@@ -67,7 +73,7 @@ export function compareCards(preview,candidates,initial=0,onSelect=null){
   img.alt=c.name;
   img.onload=()=>{
    if(ref.firstChild!==img)return;
-   ref.scrollTop=ref.scrollHeight-ref.clientHeight;
+   ref.scrollTop=(ref.scrollHeight-ref.clientHeight)*vertical;
    ref.scrollLeft=(ref.scrollWidth-ref.clientWidth)*anchor;
   };
   img.onerror=()=>{if(ref.firstChild===img)ref.textContent='Image indisponible'};
@@ -99,5 +105,10 @@ export function compareCards(preview,candidates,initial=0,onSelect=null){
  dialog.onclose=()=>{canvas.width=0;dialog.remove()};
  document.body.append(dialog);
  dialog.showModal();
- show(pos);scale(1);
+ show(pos);
+ const first=candidates[pos];
+ if(candidates.some((c,i)=>i!==pos&&c.name===first.name)){
+  anchor=classic(first)?1:.055;
+  scale(4);
+ }else scale(1);
 }

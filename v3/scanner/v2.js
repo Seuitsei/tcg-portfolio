@@ -545,7 +545,7 @@ async function prepareEngine(){
   if(!engine||language!==lang.value){
     engine?.terminate();
     engine=null;
-    engine=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=318');
+    engine=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=319');
     language=lang.value;
     if(!armed&&!preloading)hint.textContent='Préparation du catalogue…';
     status.textContent='Chargement des références…';
@@ -610,7 +610,7 @@ async function scan(){
     compare.textContent=result.corrected?'Comparer la vue corrigée':result.combined?'Comparer la vue combinée':result.candidates.length>1?'Comparer les cartes ('+result.candidates.length+')':'Comparer avec ma photo';
     compare.onclick=async()=>{
       try{
-        const {compareCards}=await import('./compare.js?v=314');
+        const {compareCards}=await import('./compare.js?v=319');
         if(dialog.open&&compare.isConnected){
           const pick=list.querySelector('select.pick');
           compareCards(result.preview,result.candidates,pick?.selectedIndex??0,pick?index=>{
@@ -1014,7 +1014,7 @@ dialog.onclose=()=>{
 controls();
 
 if(document.getElementById?.('binder')){
- import('./folio.js?v=317').then(module=>{
+ import('./folio.js?v=319').then(module=>{
   folio=module;
   folio.init(closeCamera,()=>lang.value==='auto'?lastDetected:lang.value);
   controls();

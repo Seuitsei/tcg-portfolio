@@ -24,7 +24,10 @@ function thumbnail(c){
  const url=photo(c);
  return url?'<img loading="lazy" alt="" src="'+esc(url)+'">':'<span class="placeholder">TCG</span>';
 }
-function meta(c){return [locale[c.lang],c.setName||c.setId||c.id.split('-').slice(0,-1).join('-'),c.printedNumber||c.localId||c.id.split('-').pop()].filter(Boolean).join(' · ')}
+function meta(c){
+ const number=String(c.printedNumber||c.localId||c.id.split('-').pop());
+ const display=/^\d+$/.test(number)&&Number(c.total)>0&&c.setId!=='cel25cc'?number+'/'+String(c.total).padStart(/^\d{3}$/.test(number)?3:1,'0'):number;
+ return [locale[c.lang],c.setName||c.setId||c.id.split('-').slice(0,-1).join('-'),display].filter(Boolean).join(' · ')}
 function tile(c,price='',note=''){
  const button=document.createElement('button');button.className='tile';
  button.innerHTML=thumbnail(c)+'<span>'+esc(c.name)+'<small>'+esc(meta(c))+'</small><small>'+esc(note)+'</small></span><strong>'+esc(price||'›')+'</strong>';

@@ -63,10 +63,11 @@
   const winner=d[0]>0?0:1;
   return Math.min(...matched[winner])>=.55?winner:-1;
  }
- function choose(query,a,b){
+ function choose(query,a,b,classic=false){
   if(![query,a,b].every(v=>v?.length===width*height*4))return -1;
   let winner=-1;
-  for(const area of [[14,329,62,11],[194,328,44,12]]){
+  const areas=classic?[[194,328,44,12],[215,183,25,19]]:[[14,329,62,11],[194,328,44,12]];
+  for(const area of areas){
    const rect=distinctiveArea(a,b,...area);
    if(!rect)continue;
    const left=patch(a,...rect,0,0),right=patch(b,...rect,0,0);
@@ -82,7 +83,7 @@
    if(winner!==-1&&winner!==choice)return -1;
    winner=choice;
   }
-  const cross=fields(query,a,b);
+  const cross=classic?-1:fields(query,a,b);
   if(winner>=0&&cross>=0&&winner!==cross)return -1;
   return winner>=0?winner:cross;
  }

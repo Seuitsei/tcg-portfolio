@@ -3,7 +3,7 @@ importScripts('vision.js?v=316','reference-packs.js?v=20261217-27','detail-index
 const JAPANESE_TEST=typeof location!=='undefined'&&new URLSearchParams(location.search).get('jp')==='20261010',JP_ROOT=JAPANESE_TEST?'data/japanese-test/':'data/';
 const CHECK_REPRINTS=typeof location!=='undefined'&&new URLSearchParams(location.search).get('editions')==='1';
 const CHECK_GLARE=typeof location!=='undefined'&&new URLSearchParams(location.search).get('glare')==='1';
-if(CHECK_GLARE)importScripts('glare.js?v=1','print-detail.js?v=314');
+if(CHECK_GLARE)importScripts('glare.js?v=1','print-detail.js?v=319');
 const DATA_VERSION=JAPANESE_TEST?'20261010-jp3':'20261009-11',packedReferences=new Map(),packedLoads=new Map(),packedSizes=new Map();let referencePacks=new Map(),packedBytes=0;
 let preparedRecovered=new Set();
 let detailSpec=null,detailIndex=null,detailLoad=null;
@@ -332,10 +332,12 @@ async function printReference(entry){
 }
 async function comparePrints(card,candidates,entry,rivals){
  const close=rivals.filter(e=>V.vectorDistance(e.v,entry.v)<.12);
- if(close.length!==1)return false;
- const index=candidates.findIndex(c=>c.id===close[0].id);
- if(index<1||candidates[index].unverified||!(candidates[index].inliers>=8))return false;
- const pair=[entry,close[0]].map(c=>{
+ if(!close.length||close.length>3)return false;
+ const group=[entry,...close];
+ if(new Set(group.map(c=>c.id)).size!==group.length)return false;
+ const indices=group.map(e=>candidates.findIndex(c=>c.id===e.id));
+ if(indices[0]!==0||indices.some(i=>i<0||candidates[i].unverified||!(candidates[i].inliers>=8)))return false;
+ const pair=group.map(c=>{
   if(c.referenceLang&&c.referenceLang!==lang)return null;
   if(c.image?.startsWith('https://assets.tcgdex.net/'))return c;
   if(lang!=='ja'||!c.image?.startsWith('https://www.pokemon-card.com/')||
@@ -348,14 +350,45 @@ async function comparePrints(card,candidates,entry,rivals){
  checkAnalysis();
  if(refs.some(r=>r.status!=='fulfilled'))return false;
  // Verify alternative source against the local catalogue descriptor before using it.
- for(let i=0;i<2;i++)if(pair[i].alternate){
+ for(let i=0;i<pair.length;i++)if(pair[i].alternate){
   const mat=engine.matFromArray(V.HEIGHT,V.WIDTH,engine.CV_8UC4,refs[i].value);
   try{if(V.vectorDistance(V.descriptor(engine,mat),pair[i].v)>.16)return false}
   finally{mat.delete()}
  }
- const choice=ScannerPrintDetail.choose(card.data,refs[0].value,refs[1].value);
- if(choice===1)candidates.unshift(...candidates.splice(index,1));
- return choice!==-1;
+ // A print can lead only if it beats every alternative directly.
+ // Ties, obscured details and cyclic preferences leave the visual order alone.
+ const wins=group.map(()=>0);
+ for(let i=0;i<group.length;i++)for(let j=i+1;j<group.length;j++){
+  const classic=[group[i],group[j]].every(c=>/^base[1-6]$/.test(c.setId));
+  const choice=ScannerPrintDetail.choose(card.data,refs[i].value,refs[j].value,classic);
+  if(choice===0)wins[i]++;
+  if(choice===1)wins[j]++;
+ }
+ const best=wins.indexOf(group.length-1);
+ if(best<0)return false;
+ if(best)candidates.unshift(...candidates.splice(indices[best],1));
+ return true;
+}
+function upsideDown(hit){
+ const p=hit.corners;
+ return p?.length===4&&hit.inliers>=8&&p[0].x-p[1].x>.45&&p[3].x-p[2].x>.45&&
+        p[0].y-p[3].y>.45&&p[1].y-p[2].y>.45;
+}
+// Preserve extra pixels from the source for manual inspection only.
+function editionPreview(view,src,detection,flip,large){
+ let hd;
+ try{
+  if(large&&src.cols>=V.WIDTH*2&&src.rows>=V.HEIGHT*2){
+   if(detection)hd=V.warp(engine,src,detection.points,2);
+   else{
+    hd=new engine.Mat();
+    engine.resize(src,hd,new engine.Size(V.WIDTH*2,V.HEIGHT*2),0,0,engine.INTER_AREA);
+   }
+   if(flip)engine.rotate(hd,hd,engine.ROTATE_180);
+   view=hd;
+  }
+  return {data:view.data.slice(),width:view.cols,height:view.rows};
+ }finally{if(hd)hd.delete()}
 }
 function reflectedImport(result){
  const a=result.candidates?.[0],glare=result.quality?.glare;
@@ -457,9 +490,10 @@ async function analyseView(data){
   for(const rival of variantRivals){if(!candidates.some(c=>c.id===rival.id)&&candidates.length<5)candidates.push(ranks.find(r=>r.id===rival.id)||{...publicEntry(rival),unverified:true});}
   // An unindexed reprint is never silently treated as excluded.
   for(const c of missing.slice(0,2)){const sid=c.id.slice(0,c.id.lastIndexOf('-')),s=sets.find(s=>s.id===sid);candidates.push({...publicEntry(c),setName:s?.name,unverified:true});}
+  const flip=upsideDown(winner),view=flip?rotated:card;
   const printMatch=CHECK_GLARE&&data.manual&&kind==='candidates'&&
-    await comparePrints(card,candidates,winnerEntry,variantRivals);
-  return {kind,candidates,reason:printMatch?'Détail imprimé compatible. Vérifie le numéro et le logo.':kind==='strong'?'Correspondance visuelle forte. Vérifie la finition avant ajout.':kind==='candidates'?(unavailable?'Correspondance à confirmer : certaines références n’ont pas pu être vérifiées.':variantRivals.length?'Plusieurs éditions restent possibles : compare la carte et son logo.':'Correspondance visuelle à confirmer.'):'Aucune correspondance suffisamment solide. Repositionne la carte ou prépare son extension.',ms:Math.round(performance.now()-t),quality:{sharpness:q.sharpness,glare:q.glare},preview:{data:card.data.slice(),width:card.cols,height:card.rows},coverage:entries.length,unavailable};
+    await comparePrints(view,candidates,winnerEntry,variantRivals);
+  return {kind,candidates,reason:printMatch?'Les détails imprimés favorisent la première édition proposée. Vérifie le numéro et le logo.':kind==='strong'?'Correspondance visuelle forte. Vérifie la finition avant ajout.':kind==='candidates'?(unavailable?'Correspondance à confirmer : certaines références n’ont pas pu être vérifiées.':variantRivals.length?'Plusieurs éditions restent possibles : compare la carte et son logo.':'Correspondance visuelle à confirmer.'):'Aucune correspondance suffisamment solide. Repositionne la carte ou prépare son extension.',ms:Math.round(performance.now()-t),quality:{sharpness:q.sharpness,glare:q.glare},preview:editionPreview(view,src,detection,flip,data.manual&&kind==='candidates'&&candidates.length>1),coverage:entries.length,unavailable};
  }finally{V.dispose(src,card,rotated);}
 }
 async function prepareSet(data){

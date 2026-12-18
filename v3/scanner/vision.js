@@ -38,7 +38,14 @@ function rankVectors(queries,entries,limit=16){
  if(limit<=0)return best;
  for(let index=0;index<entries.length;index++){
   let d=Infinity;
-  for(let i=0;i<queries.length;i++)d=Math.min(d,vectorDistance(queries[i],entries[index].v));
+  // The second region adds a nonnegative distance. Skip it only when
+  // the first region alone cannot improve the original stable ranking.
+  const v=entries[index].v,cut=best.length===limit?best[limit-1].distance:Infinity;
+  for(let i=0;i<queries.length;i++){
+   const q=queries[i],partial=.55*distance(q,v,0,108);
+   if(partial>=cut||partial>=d)continue;
+   d=Math.min(d,partial+.45*distance(q,v,108,216));
+  }
   if(best.length===limit&&d>=best[limit-1].distance)continue;
   let pos=best.length;
   while(pos&&d<best[pos-1].distance)pos--;

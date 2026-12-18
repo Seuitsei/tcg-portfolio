@@ -1,5 +1,5 @@
 'use strict';
-importScripts('vision.js?v=312','reference-packs.js?v=20261217-27','detail-index.js?v=20261009-11');
+importScripts('vision.js?v=316','reference-packs.js?v=20261217-27','detail-index.js?v=20261009-11');
 const JAPANESE_TEST=typeof location!=='undefined'&&new URLSearchParams(location.search).get('jp')==='20261010',JP_ROOT=JAPANESE_TEST?'data/japanese-test/':'data/';
 const CHECK_REPRINTS=typeof location!=='undefined'&&new URLSearchParams(location.search).get('editions')==='1';
 const CHECK_GLARE=typeof location!=='undefined'&&new URLSearchParams(location.search).get('glare')==='1';
@@ -47,7 +47,20 @@ function summary(){
  }
  return {count:entries.length,sets:sets.map(s=>({...s,...counts.get(s.id)})),lang};
 }
-function addEntries(items){lookups=null;const seen=new Map(entries.map(c=>[c.id,c]));for(const e of items){if(seen.has(e.id)){if(e.orb)Object.assign(seen.get(e.id),{...e,v:Int8Array.from(e.v)});}else{e.v=Int8Array.from(e.v);entries.push(e);seen.set(e.id,e);}}}
+// Apply pack overrides only to the active entries. Keep the compact
+// multilingual source free of ORB data when the language changes.
+function addEntries(items,positions=new Map(entries.map((c,i)=>[c.id,i]))){
+ lookups=null;
+ for(const e of items){
+  const pos=positions.get(e.id);
+  if(pos!==undefined){
+   if(e.orb)entries[pos]={...entries[pos],...e,v:Int8Array.from(e.v)};
+  }else{
+   positions.set(e.id,entries.length);
+   entries.push({...e,v:Int8Array.from(e.v)});
+  }
+ }
+}
 function fromBase64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0));}
 function toBase64(bytes){let s='';for(let i=0;i<bytes.length;i++)s+=String.fromCharCode(bytes[i]);return btoa(s);}
 async function referenceFeatures(entry,enhance=false){
@@ -71,15 +84,16 @@ async function referenceFeatures(entry,enhance=false){
  }
  if(enhance&&entry.foil)return {...entry.foil,bytes:Uint8Array.from(entry.foil.bytes)};
  if(enhance){const key="orb-foil-v1:"+lang+":"+entry.id;if(featuresCache.has(key))return featuresCache.get(key);let f=await cacheGet(key);if(!f){const bytes=await fetchBytes(imageURL(entry)),bitmap=await createImageBitmap(new Blob([bytes]));let mat;try{const canvas=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=canvas.getContext("2d");ctx.drawImage(bitmap,0,0);mat=engine.matFromImageData(ctx.getImageData(0,0,canvas.width,canvas.height));f=V.features(engine,mat,false,true);await cachePut(key,f);}finally{bitmap.close();V.dispose(mat);}}if(featuresCache.size>100)featuresCache.delete(featuresCache.keys().next().value);featuresCache.set(key,f);return f;}
- if(featuresCache.has(entry.id))return featuresCache.get(entry.id);
+ const normalKey='normal:'+lang+':'+entry.id;
+ if(featuresCache.has(normalKey))return featuresCache.get(normalKey);
  if(!entry.orb){
   const key='orb-v1:'+lang+':'+entry.id;let f=await cacheGet(key);
   if(!f){const bytes=await fetchBytes(imageURL(entry));const bitmap=await createImageBitmap(new Blob([bytes]));let mat;try{const canvas=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);mat=engine.matFromImageData(ctx.getImageData(0,0,canvas.width,canvas.height));f=V.features(engine,mat);await cachePut(key,f);}finally{bitmap.close();V.dispose(mat);}}
-  if(featuresCache.size>100)featuresCache.delete(featuresCache.keys().next().value);featuresCache.set(entry.id,f);return f;
+  if(featuresCache.size>100)featuresCache.delete(featuresCache.keys().next().value);featuresCache.set(normalKey,f);return f;
  }
  const raw=fromBase64(entry.points),view=new DataView(raw.buffer),points=[];
  for(let i=0;i<raw.length;i+=4)points.push({x:view.getUint16(i,true)/16,y:view.getUint16(i+2,true)/16});
- const f={bytes:fromBase64(entry.orb),points};if(featuresCache.size>100)featuresCache.delete(featuresCache.keys().next().value);featuresCache.set(entry.id,f);return f;
+ const f={bytes:fromBase64(entry.orb),points};if(featuresCache.size>100)featuresCache.delete(featuresCache.keys().next().value);featuresCache.set(normalKey,f);return f;
 }
 // A close visual descriptor is a reason to compare, never proof of an edition.
 function possibleReprint(a,b){
@@ -105,6 +119,14 @@ async function loadDetailIndex(){
  if(detailIndex)return detailIndex;if(!detailSpec||typeof DecompressionStream==='undefined')return null;
  if(!detailLoad){const spec=detailSpec;detailLoad=(async()=>{const key='detail:'+spec.sha256;let bytes=await cacheGet(key);if(!bytes){const parts=await Promise.all(spec.files.map(async part=>{const bytes=await fetchBytes('data/'+part.file+'?v='+spec.sha256,45000);if(bytes.byteLength!==part.bytes)throw Error('Index de détails incomplet.');return bytes;}));const joined=new Uint8Array(spec.bytes);let offset=0;for(const part of parts){joined.set(new Uint8Array(part),offset);offset+=part.byteLength;}const packed=joined.buffer;if(packed.byteLength!==spec.bytes)throw Error('Index de détails incomplet.');bytes=await unpackGzip(packed);if(bytes.byteLength!==spec.rawBytes)throw Error('Index de détails incomplet.');await cachePut(key,bytes);}const parsed=ScannerDetailIndex.decode(bytes,spec.ids);if(detailSpec===spec)detailIndex=parsed;return parsed;})().finally(()=>detailLoad=null);}
  try{return await detailLoad;}catch{return null;}
+}
+// The worker owns these fixed manifests for this session only. A failed
+// request must remain retryable. Never cache a frame or recognition result.
+const manifests=new Map();
+async function manifestJSON(url){
+ if(!routing)return getJSON(url);
+ if(!manifests.has(url))manifests.set(url,getJSON(url).catch(error=>{manifests.delete(url);throw error}));
+ return manifests.get(url);
 }
 let routing=null,loadedCode=null;
 const probeCache=new Map();
@@ -143,6 +165,7 @@ async function classify(data){
  try{
   const full=data.imported&&Math.abs(scene.cols/scene.rows-63/88)<.035;
   const box=V.detect(engine,scene,true);
+  if(data.camera)data.frameBox=box;
   card=box?V.warp(engine,scene,box.points):scene;
   reverse=new engine.Mat();engine.rotate(card,reverse,engine.ROTATE_180);
   const queries=[V.descriptor(engine,card),V.descriptor(engine,reverse)];
@@ -178,30 +201,34 @@ async function multilingual(data){
 }
 async function init(data){
  if(data.lang==='auto')return prepareLanguages();
- lookups=null;lang=data.lang||'fr';entries=[];featuresCache.clear();packedReferences.clear();packedLoads.clear();packedSizes.clear();packedBytes=0;gate.reset();located=null;lastLocate=-Infinity;
+ lookups=null;lang=data.lang||'fr';entries=[];if(!routing){featuresCache.clear();packedReferences.clear();packedLoads.clear();packedSizes.clear();packedBytes=0;}gate.reset();located=null;lastLocate=-Infinity;
  detailSpec=null;detailIndex=null;detailLoad=null;
  postMessage({type:'progress',text:'Chargement du catalogue et de l’index '+lang.toUpperCase()+'…'});
  const [[catalog,allSets,manifest],[global,blob,recovered,details]]=await Promise.all([
-  Promise.all([getJSON((lang==='ja'?JP_ROOT+'catalog-ja.json':'data/catalog.json')+'?v='+DATA_VERSION),getJSON(lang==='ja'?JP_ROOT+'sets-ja.json':'data/sets.json'),getJSON('data/manifest.json')]),
-  Promise.all([routing?.[lang]?.meta??getJSON((lang==='ja'?JP_ROOT:'data/')+'vectors-'+lang+'.json?v='+DATA_VERSION),routing?.[lang]?.blob??fetchBytes((lang==='ja'?JP_ROOT:'data/')+'vectors-'+lang+'.bin?v='+DATA_VERSION),getJSON((lang==='ja'?JP_ROOT:'data/')+'recovered-references.json?v='+DATA_VERSION),getJSON((lang==='ja'?JP_ROOT:'data/')+'detail-index.json?v='+DATA_VERSION)])
+  Promise.all([manifestJSON((lang==='ja'?JP_ROOT+'catalog-ja.json':'data/catalog.json')+'?v='+DATA_VERSION),manifestJSON(lang==='ja'?JP_ROOT+'sets-ja.json':'data/sets.json'),manifestJSON('data/manifest.json')]),
+  Promise.all([routing?.[lang]?.meta??manifestJSON((lang==='ja'?JP_ROOT:'data/')+'vectors-'+lang+'.json?v='+DATA_VERSION),routing?.[lang]?.blob??fetchBytes((lang==='ja'?JP_ROOT:'data/')+'vectors-'+lang+'.bin?v='+DATA_VERSION),manifestJSON((lang==='ja'?JP_ROOT:'data/')+'recovered-references.json?v='+DATA_VERSION),manifestJSON((lang==='ja'?JP_ROOT:'data/')+'detail-index.json?v='+DATA_VERSION)])
  ]);
  allCards=lang==='ja'?catalog:catalog[lang];sets=lang==='ja'?allSets:allSets[lang];
  referencePacks=new Map(recovered.packs.filter(p=>p.lang===lang).map(p=>[p.key,p]));
  preparedRecovered=new Set((await cacheGet('prepared-recovered:'+lang+':'+DATA_VERSION)||[]).filter(key=>referencePacks.has(key)));
  detailSpec=details.packs.find(p=>p.lang===lang)||null;
  if(blob.byteLength!==global.cards.length*216)throw Error('Index visuel incomplet. Actualise la page.');
+ // Start decoding the single active index while building the catalogue.
+ const ready=loadDetailIndex();
  const vectors=new Int8Array(blob),setMap=new Map(sets.map(s=>[s.id,s]));
- entries=global.cards.map((c,i)=>{const sid=c.id.slice(0,c.id.lastIndexOf('-')),set=setMap.get(sid);return {...c,lang,setId:sid,setName:set?.name,total:set?.cardCount.official,v:vectors.subarray(i*216,(i+1)*216)};});
+ entries=global.cards.map((c,i)=>{const sid=c.id.slice(0,c.id.lastIndexOf('-')),set=setMap.get(sid);if(c.v instanceof Int8Array)return c;
+   return Object.assign(c,{lang,setId:sid,setName:set?.name,total:set?.cardCount.official,v:vectors.subarray(i*216,(i+1)*216)});});
  prebuiltPacks=manifest.packs.filter(p=>p.lang===lang);
  const packs=manifest.packs.filter(p=>p.lang===lang&&['base1','swsh4','swsh4.5','cel25cc'].includes(p.setId));let done=0;
+ const positions=new Map(entries.map((e,i)=>[e.id,i]));
  for(const pack of packs){
   const key=pack.file+':'+pack.sha256;let rows=await cacheGet(key);
   if(!rows){rows=await getJSON('data/'+pack.file);await cachePut(key,rows);}
-  addEntries(rows);postMessage({type:'progress',text:'Préparation du catalogue '+lang.toUpperCase()+' · '+(++done)+'/'+packs.length,count:entries.length});
+  addEntries(rows,positions);postMessage({type:'progress',text:'Préparation du catalogue '+lang.toUpperCase()+' · '+(++done)+'/'+packs.length,count:entries.length});
  }
- const custom=await cacheGet('custom:'+lang)||[];for(const sid of custom){const rows=await cacheGet('set:'+lang+':'+sid);if(rows)addEntries(rows);}
- if(lang==='fr'){const extra=await getJSON('data/fr-cel25-extra.json');addEntries(extra);for(const e of extra){const card=allCards.find(c=>c.id===e.id);if(card)Object.assign(card,publicEntry(e));}}
- await engineReady;if(detailSpec){postMessage({type:'progress',text:'Préparation du scanner '+lang.toUpperCase()+'…'});await loadDetailIndex();}return summary();
+ const custom=await cacheGet('custom:'+lang)||[];for(const sid of custom){const rows=await cacheGet('set:'+lang+':'+sid);if(rows)addEntries(rows,positions);}
+ if(lang==='fr'){const extra=await manifestJSON('data/fr-cel25-extra.json');addEntries(extra,positions);for(const e of extra){const card=allCards.find(c=>c.id===e.id);if(card)Object.assign(card,publicEntry(e));}}
+ await engineReady;if(detailSpec){postMessage({type:'progress',text:'Préparation du scanner '+lang.toUpperCase()+'…'});await ready;}return routing?{count:entries.length}:summary();
 }
 function localisationFeatures(f){
  const limit=700;if(f.points.length<=limit)return f;
@@ -351,7 +378,7 @@ async function analyseView(data){
  try{
   const captured=data.alreadyCropped?null:V.capturePoints(data.points,src.cols,src.rows);
   let detailed=null;
-  let detection=data.alreadyCropped?null:captured?{points:captured}:V.detect(engine,src,data.camera===true);
+  let detection=data.alreadyCropped?null:captured?{points:captured}:data.camera&&data.frameBox!==undefined?data.frameBox:V.detect(engine,src,data.camera===true);
   if(!data.alreadyCropped&&(data.manual||!detection)){const details=await locateCard(src,JAPANESE_TEST&&lang==='ja');if(details){detailed=details;detection={points:V.capturePoints(details.points,src.cols,src.rows)};}}
   if(data.alreadyCropped){card=new engine.Mat();engine.resize(src,card,new engine.Size(V.WIDTH,V.HEIGHT),0,0,engine.INTER_AREA);}
   else if(detection)card=V.warp(engine,src,detection.points);

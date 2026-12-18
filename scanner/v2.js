@@ -1,5 +1,6 @@
 import {configureCamera,cameraConstraints} from './camera.js';
 
+let folio;
 const $=s=>document.querySelector(s);
 const video=$('video'), still=$('#still'), guide=$('#guide'), tools=$('.tools');
 const start=$('#start'), snap=$('#snap'), stop=$('#stop'), torch=$('#torch');
@@ -218,6 +219,7 @@ async function checkPreview(token,sequence){
 }
 
 function controls(){
+  if(folio)folio.camera(!!stream,busy,opening);
   if(library)$('#catalog').disabled=busy||opening;
   auto.disabled=busy||!track;
   start.hidden=!!stream||busy;
@@ -459,6 +461,10 @@ async function scan(){
     };
     list.append(compare);
   }
+  if(folio&&result.kind!=='reject'&&result.candidates?.length){
+    folio.result(list,result.candidates,language,()=>dialog.close());
+    return;
+  }
   if(result.kind!=='reject')for(const c of (result.candidates||[])){
     const row=document.createElement('article');
     if(c.image){
@@ -640,8 +646,17 @@ $('#file').onchange=e=>{
 $('#again').onclick=()=>dialog.close();
 retry.onclick=()=>{retrying=true;dialog.close()};
 dialog.onclose=()=>{
+  folio?.clear();
   if(!retrying){reset();return}
   retrying=false;
   void analyseStill();
 };
 controls();
+
+if(document.getElementById?.('binder')){
+ import('./folio.js?v=3').then(module=>{
+  folio=module;
+  folio.init(closeCamera,()=>lang.value);
+  controls();
+ }).catch(()=>{status.textContent='Interface indisponible. Recharge la page.'});
+}

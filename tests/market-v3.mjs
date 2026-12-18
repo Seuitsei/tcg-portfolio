@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import {options,links,addPoint,total,identity,lookup} from '../scanner/market-v3.js';
+const cm={trend:15.5,avg30:14,idProduct:45,unit:'EUR',updated:'2026-01-03T14:00:00Z'};
+const card={id:'base1-4',name:'Dracaufeu',variant:'a',lang:'fr',qty:2};
+const db={history:{},cards:[card,{...card,variant:'b',qty:1}]};
+const [a,b]=options({pricing:{cardmarket:cm},variants_detailed:[
+ {type:'normal',variantId:'a',pricing:{cardmarket:cm}},{type:'reverse',variantId:'b'}]});
+assert.equal(b.price,null);
+assert.equal(options({pricing:{cardmarket:{...cm,trend:0}}})[0].price,null);
+assert.equal(options({pricing:{cardmarket:{...cm,unit:'USD'}}})[0].price,null);
+assert.equal(options({variants_detailed:[{variantId:'generated'}],pricing:{cardmarket:cm}})[0].price,15.5);
+assert.match(links(card,a)[0],/idProduct=45&language=2/);
+assert.match(links({...card,lang:'ja'},a)[0],/language=7/);
+assert.match(links(card,b)[1],/LH_Sold=1/);
+for(const point of [a,{...a,price:16},{...a,date:'2026-01-02'},b,{...a,date:''}])addPoint(db,card,point);
+assert.equal(db.history[identity(card)].length,2);
+assert.deepEqual(total(db),{count:3,priced:2,value:32});
+let calls=0;
+globalThis.fetch=async()=>({ok:true,json:async()=>{calls++;return card}});
+await Promise.all([lookup(card),lookup(card)]);
+assert.equal(calls,1);
+await assert.rejects(lookup({...card,id:'wrong'}));
+console.log('Market, variant isolation, caching and history OK');

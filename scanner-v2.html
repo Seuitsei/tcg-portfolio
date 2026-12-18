@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="fr"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#090a0d"><title>TCG Portfolio · Scanner 02.9</title>
+<meta name="theme-color" content="#090a0d"><title>TCG Portfolio · Scanner 03.0</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#090a0d;color:white;font:15px system-ui,sans-serif;--accent:#bcff78}
@@ -53,8 +53,10 @@ article img{width:58px;border-radius:4px}
 #again{width:100%;background:var(--accent);color:#090a0d;font-weight:650}
 [hidden]{display:none!important}
 @media(max-height:560px){header,footer{padding:3px 12px}#snap{width:52px;height:52px}.tools{right:4px;flex-direction:column}#hint{font-size:11px}}
-</style><link rel="stylesheet" href="scanner/compare.css?v=1"></head>
-<body><main>
+</style><link rel="stylesheet" href="scanner/compare.css?v=1"><link rel="stylesheet" href="scanner/folio.css?v=3"></head>
+<body>
+<div class="brand"><svg viewBox="0 0 32 32"><rect x="4" y="6" width="17" height="22" rx="4" transform="rotate(-14 12 17)"/><rect x="11" y="3" width="17" height="23" rx="4" fill="#121324" transform="rotate(10 19 14)"/><path d="M19 9v10m-5-5h10"/></svg>TCG <span>Portfolio</span><small>V3.0</small></div>
+<main id="capture">
 <header>
 <a id="exit-demo" href="scanner-v2.html" hidden style="color:var(--accent);font-size:13px">Quitter<br>le test</a>
 <button id="torch" aria-label="Lampe" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-13h-7Z"/></svg></button>
@@ -65,6 +67,8 @@ article img{width:58px;border-radius:4px}
 <section id="view">
 <video muted playsinline autoplay></video><canvas id="still" hidden></canvas>
 <div id="guide"><i></i><i></i><i></i><i></i></div><div id="reticle" hidden></div>
+<div id="intro"><div class="fan" aria-hidden="true"><img alt="" src="https://assets.tcgdex.net/fr/sv/sv03.5/198/low.webp"><img alt="" src="https://assets.tcgdex.net/fr/sv/sv03.5/201/low.webp"><img alt="" src="https://assets.tcgdex.net/fr/sv/sv03.5/199/low.webp"></div>
+<h1>Scanne une carte</h1><p>Identifie son édition et découvre sa cote.</p></div>
 <p id="hint" role="status">Une seule carte, bien éclairée</p>
 <button id="start">Ouvrir la caméra</button>
 <div class="tools" hidden></div>
@@ -76,9 +80,26 @@ article img{width:58px;border-radius:4px}
 <button id="snap" aria-label="Scanner la carte" disabled></button>
 <button id="stop" aria-label="Arrêter la caméra" disabled><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </footer>
-<div id="bottom"><button id="catalog">Catalogue</button><div id="status" role="status">TCG Portfolio · Scanner 02.9</div></div>
+<div id="bottom"><div id="status" role="status">Premier scan · Wi-Fi conseillé</div></div>
 </main>
-<dialog><h2 id="title"></h2><p id="detail"></p><div id="list"></div><button id="retry" hidden>Réessayer avec cette photo</button><button id="again">Reprendre le scan</button></dialog>
+<section id="binder" hidden>
+<div class="heading"><h1>Mon classeur</h1><button id="refresh">Actualiser</button></div>
+<div class="summary"><span>Valeur estimée</span><strong id="value"></strong><small id="count"></small></div>
+<div class="filters"><input id="find" type="search" placeholder="Nom, série, numéro…" aria-label="Filtrer le classeur"><select id="sort" aria-label="Trier"><option value="recent">Récentes</option><option value="price">Prix ↓</option><option value="name">Nom</option></select></div>
+<p id="notice" role="status"></p><div id="cards"></div>
+<button id="backup">Sauvegarder en JSON</button>
+<button id="legacy" hidden>Copier mon ancien classeur</button>
+<p class="muted">Données locales à ce navigateur. Les cotes sont relevées à l’ouverture des fiches et à l’actualisation.</p></section>
+<section id="discover" hidden><h1>Rechercher</h1><p class="muted">Ajoute aussi une carte sans la scanner.</p>
+<form id="searchCards"><select aria-label="Langue" id="searchLang"><option value="fr">FR</option><option value="ja">JP</option><option value="en">EN</option></select><input id="term" placeholder="Nom ou ID, ex. base1-4" aria-label="Rechercher une carte" required><button>OK</button></form>
+<p id="searchState" role="status"></p><div id="results"></div></section>
+<nav id="tabs" aria-label="Navigation">
+<button id="scanTab" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M2 12h20"/></svg>Scanner</button>
+<button id="searchTab"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Recherche</button>
+<button id="binderTab"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M9 3v18M2 8h4m-4 8h4"/></svg>Classeur</button>
+<button id="catalog"><svg viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>Catalogue</button></nav>
+
+<dialog id="scanResult"><h2 id="title"></h2><p id="detail"></p><div id="list"></div><button id="retry" hidden>Réessayer avec cette photo</button><button id="again">Reprendre le scan</button></dialog>
 <dialog id="library" aria-labelledby="library-title">
 <header><h2 id="library-title">Catalogue</h2><button id="done">Fermer</button></header>
 <p id="stats" role="status"></p>
@@ -92,4 +113,6 @@ article img{width:58px;border-radius:4px}
 <button id="prepare" aria-pressed="false">Préparer le scanner</button>
 <a href="scanner-test.html" style="display:block;text-align:center;padding:12px 0 0;color:var(--accent)">Tests sans carte</a>
 </dialog>
-<script type="module" src="scanner/v2.js?v=2.9"></script></body></html>
+<dialog id="sheet"><button id="dismiss" aria-label="Fermer">×</button><div id="content"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="scanner/v2.js?v=3.0"></script></body></html>

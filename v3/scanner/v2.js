@@ -315,6 +315,7 @@ function controls(){
 }
 let settleUntil=0, retryAt=0, focusing=false;
 function settleCamera(){
+  resetOutline();
   if(armed)clearSequence();
   adviceCount=0;
   settleUntil=performance.now()+450;
@@ -350,6 +351,8 @@ async function requestFocus(active,point){
   }
 }
 function closeCamera(){
+  clearInterval(outlineTimer);resetOutline();
+  if(engine&&!language){engine.terminate();engine=null}
   endSeries();
   markGlare(null);
   settleUntil=retryAt=0;focusing=false;
@@ -543,9 +546,8 @@ function freeze(source,area){
 }
 async function prepareEngine(){
   if(!engine||language!==lang.value){
-    engine?.terminate();
-    engine=null;
-    engine=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=3110');
+    if(engine&&language){engine.terminate();engine=null;resetOutline()}
+    getEngine();
     language=lang.value;
     if(!armed&&!preloading)hint.textContent='Préparation du catalogue…';
     status.textContent='Chargement des références…';
@@ -694,6 +696,7 @@ async function run(getSource,id=''){
   disarm();
   markGlare(null);companion=null;
   forced='';checkId=id;
+  resetOutline();
   busy=true;
   controls();
   try{
@@ -882,7 +885,89 @@ const guidance={
   ok:'Aligne la carte avec les quatre coins'
 };
 let previewTimer,previousAdvice,adviceCount=0;
+// The outline uses a small copy of the visible video. Only one sample may
+// be in flight, and its reply cannot complete an identification request.
+const outline=document.getElementById?.('outline');
+let outlineTimer,outlineRequest=null,outlineSeq=0,outlineEpoch=0,lastVideoTime=-1;
+function hideOutline(){
+  if(!outline)return;
+  if(!outline.hidden&&!busy&&track)hint.textContent=guidance[previousAdvice]||guidance.ok;
+  outline.hidden=true;
+  outline.removeAttribute('data-ready');
+  guide.classList.remove('tracking');
+}
+function resetOutline(){
+  outlineEpoch++;
+  outlineRequest=null;
+  hideOutline();
+}
+function getEngine(){
+  if(!engine){
+    language=undefined;
+    const worker=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=3111');
+    engine=worker;
+    worker.addEventListener?.('message',event=>{
+      const m=event.data;
+      if(m.type!=='outline'||engine!==worker||outlineRequest?.id!==m.token)return;
+      const shot=outlineRequest;
+      outlineRequest=null;
+      if(!track||busy||library?.open||document.hidden||focusing||performance.now()<settleUntil||
+         performance.now()-shot.time>400||shot.width!==video.clientWidth||shot.height!==video.clientHeight||
+         !m.points){hideOutline();return}
+      const ready=m.ready&&!blockedFrame;
+      outline.querySelector('polygon').setAttribute('points',m.points.map(p=>[p.x*1000,p.y*1000].join(',')).join(' '));
+      outline.dataset.ready=String(ready);
+      outline.hidden=false;
+      guide.classList.add('tracking');
+      const message=blockedFrame?'Change de carte':ready?'✓ Prête à scanner':m.hint;
+      if(hint.textContent!==message)hint.textContent=message;
+    });
+    worker.addEventListener?.('error',()=>{
+      if(worker===engine&&!language){worker.terminate();engine=null;resetOutline();clearInterval(outlineTimer)}
+    });
+  }
+  return engine;
+}
+function startOutline(){
+  if(!outline)return;
+  clearInterval(outlineTimer);resetOutline();lastVideoTime=-1;
+  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+  outlineTimer=setInterval(()=>{
+    const now=performance.now();
+    if(!track||busy||document.hidden||library?.open||focusing||now<settleUntil||video.readyState<2){
+      if(!outline.hidden||outlineRequest)resetOutline();
+      return;
+    }
+    if(outlineRequest&&outlineRequest.owner===engine){
+      if(now-outlineRequest.time>400)hideOutline();
+      return;
+    }
+    if(lastVideoTime===video.currentTime){
+      if(now-lastFrameAt>400)hideOutline();
+      return;
+    }
+    lastVideoTime=video.currentTime;lastFrameAt=now;
+    try{
+      const rect=video.getBoundingClientRect(),box=guide.getBoundingClientRect();
+      if(!rect.width||!rect.height)return;
+      const {x,y}=mapping(video.videoWidth,video.videoHeight,rect);
+      const scale=Math.min(360/rect.width,480/rect.height);
+      const w=Math.round(rect.width*scale),h=Math.round(rect.height*scale);
+      if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;resetOutline()}
+      ctx.drawImage(video,x(rect.left),y(rect.top),x(rect.right)-x(rect.left),y(rect.bottom)-y(rect.top),0,0,w,h);
+      const pixels=ctx.getImageData(0,0,w,h);
+      const owner=getEngine(),id=++outlineSeq;
+      outlineRequest={id,time:now,width:video.clientWidth,height:video.clientHeight,owner};
+      const [left,top,cw,ch]=crop(video.videoWidth,video.videoHeight,rect,box);
+      const sw=x(rect.right)-x(rect.left),sh=y(rect.bottom)-y(rect.top);
+      const bounds=[(left-x(rect.left))/sw,(top-y(rect.top))/sh,(left+cw-x(rect.left))/sw,(top+ch-y(rect.top))/sh];
+      owner.postMessage({type:'outline',token:id,epoch:outlineEpoch,now,pixels,bounds},[pixels.data.buffer]);
+    }catch{clearInterval(outlineTimer);resetOutline()}
+  },130);
+  let lastFrameAt=0;
+}
 function startPreview(){
+  startOutline();
   clearInterval(previewTimer);
   const sample=document.createElement('canvas');
   sample.width=120;sample.height=168;
@@ -914,6 +999,7 @@ function startPreview(){
           void requestFocus(track);
         }
       }
+      if(outline&&!outline.hidden)return;
       if(!busy&&stable&&advice!=='dark'){
         hint.textContent='Reflet possible '+spot.zone+' · incline légèrement la carte';
       }else if(!busy&&adviceCount>=3&&hint.textContent!==guidance[advice])hint.textContent=guidance[advice];

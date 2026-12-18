@@ -574,7 +574,38 @@ async function drain(){
   try{await handleMessage(job.event);}finally{activeAnalysis=null;job.resolve();}
  }}finally{draining=false;}
 }
+// Independent from recognition. No catalogue is required to guide framing.
+const outlineGate=new V.StabilityGate();
+let outlineEpoch=-1,outlineTime=-Infinity;
+function trackOutline({pixels,epoch,now,bounds}){
+ let src,card;
+ try{
+  if(epoch!==outlineEpoch||now-outlineTime>400)outlineGate.reset();
+  outlineEpoch=epoch;outlineTime=now;
+  src=engine.matFromImageData(pixels);
+  const box=V.detect(engine,src,true);
+  if(!box){outlineGate.reset();return {}}
+  const points=box.points.map(p=>({x:p.x/src.cols,y:p.y/src.rows}));
+  const [l,t,r,b]=bounds;
+  if(points.some(p=>p.x<l||p.x>r||p.y<t||p.y>b)){
+   outlineGate.reset();return {points,ready:false,hint:'Recentre la carte'};
+  }
+  card=V.warp(engine,src,box.points);
+  const q=V.quality(engine,card);
+  if(q.glare>.06||q.sharpness<80||q.brightness<52||q.brightness>220){
+   outlineGate.reset();
+   return {points,ready:false,hint:q.glare>.06?'Incline la carte pour éviter les reflets':q.brightness<52?'Ajoute de la lumière':q.brightness>220?'Réduis la lumière':'Attends la mise au point'};
+  }
+  const state=outlineGate.update(box,q,src.cols,src.rows,now);
+  return {points,ready:state.ready,hint:box.fraction<.16?'Rapproche la carte':'Stabilise la carte…'};
+ }finally{V.dispose(card,src)}
+}
 self.onmessage=event=>{
+ if(event.data.type==='outline'){
+  const token=event.data.token;
+  return engineReady.then(()=>trackOutline(event.data)).catch(()=>{outlineGate.reset();return {}})
+   .then(result=>postMessage({type:'outline',token,...result}));
+ }
  if(event.data.type==='cancelPreview'){cancelPreviews();postMessage({id:event.data.id,type:'result',result:true});return Promise.resolve();}
  const priority=event.data.type==='analyse'&&event.data.manual;if(priority)cancelPreviews();
  return new Promise(resolve=>{const job={event:{data:event.data,queuedAt:performance.now()},resolve};if(priority)workQueue.unshift(job);else workQueue.push(job);void drain();});

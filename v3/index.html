@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="fr"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#090a0d"><title>TCG Portfolio · Scanner 3.1.10</title>
+<meta name="theme-color" content="#090a0d"><title>TCG Portfolio · Scanner 3.1.11</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#090a0d;color:white;font:15px system-ui,sans-serif;--accent:#bcff78}
@@ -68,9 +68,17 @@ article img{width:58px;border-radius:4px}
 .duplicate{margin:12px 0;padding:12px;border-radius:12px;color:#ffe1a0;background:#392f22;font-size:14px}
 .duplicate label{display:flex;align-items:center;gap:8px;min-height:44px}
 .duplicate input[type=checkbox]{width:21px;height:21px;accent-color:var(--mint)}
+</style><style>
+#outline{position:absolute;inset:0;pointer-events:none;color:#ffd27c}
+#outline svg{width:100%;height:100%;display:block;stroke-width:3;filter:drop-shadow(0 1px 2px #000b)}
+#outline polygon{fill:currentColor;fill-opacity:.045;stroke-linejoin:round}
+#outline[data-ready=true]{color:#53f6ae}
+#outline[data-ready=true]~#hint{background:#072e23ed;color:#9dffcf;font-weight:650}
+#guide.tracking{box-shadow:none;border-color:transparent}
+#guide.tracking i{visibility:hidden}
 </style></head>
 <body>
-<div class="brand"><svg viewBox="0 0 32 32"><rect x="4" y="6" width="17" height="22" rx="4" transform="rotate(-14 12 17)"/><rect x="11" y="3" width="17" height="23" rx="4" fill="#121324" transform="rotate(10 19 14)"/><path d="M19 9v10m-5-5h10"/></svg>TCG <span>Portfolio</span><small>V3.1.10</small></div>
+<div class="brand"><svg viewBox="0 0 32 32"><rect x="4" y="6" width="17" height="22" rx="4" transform="rotate(-14 12 17)"/><rect x="11" y="3" width="17" height="23" rx="4" fill="#121324" transform="rotate(10 19 14)"/><path d="M19 9v10m-5-5h10"/></svg>TCG <span>Portfolio</span><small>V3.1.11</small></div>
 <main id="capture">
 <header>
 <a id="exit-demo" href="index.html" hidden style="color:var(--accent);font-size:13px">Quitter<br>le test</a>
@@ -82,6 +90,7 @@ article img{width:58px;border-radius:4px}
 </header>
 <section id="view">
 <video muted playsinline autoplay></video><canvas id="still" hidden></canvas>
+<div id="outline" aria-hidden="true" hidden><svg viewBox="0 0 1000 1000" preserveAspectRatio="none"><polygon vector-effect="non-scaling-stroke" /></svg></div>
 <div id="guide"><i></i><i></i><i></i><i></i><span id="shine" hidden aria-hidden="true"></span></div><div id="reticle" hidden></div>
 <div id="intro"><div class="fan" aria-hidden="true"><img alt="" src="https://assets.tcgdex.net/fr/sv/sv03.5/198/low.webp"><img alt="" src="https://assets.tcgdex.net/fr/sv/sv03.5/201/low.webp"><img alt="" src="https://assets.tcgdex.net/fr/sv/sv03.5/199/low.webp"></div>
 <h1>Scanne une carte</h1><p>Détection FR, JP et EN ou langue au choix.</p></div>
@@ -132,4 +141,4 @@ article img{width:58px;border-radius:4px}
 </dialog>
 <dialog id="sheet"><button id="dismiss" aria-label="Fermer">×</button><div id="content"></div></dialog>
 <div id="toast" role="status" hidden></div>
-<script type="module" src="scanner/v2.js?v=3110"></script></body></html>
+<script type="module" src="scanner/v2.js?v=3111"></script></body></html>

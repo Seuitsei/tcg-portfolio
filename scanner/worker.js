@@ -1,6 +1,7 @@
 'use strict';
 importScripts('vision.js?v=20261217-24','reference-packs.js?v=20261217-27','detail-index.js?v=20261009-11');
 const JAPANESE_TEST=typeof location!=='undefined'&&new URLSearchParams(location.search).get('jp')==='20261010',JP_ROOT=JAPANESE_TEST?'data/japanese-test/':'data/';
+const CHECK_REPRINTS=typeof location!=='undefined'&&new URLSearchParams(location.search).get('editions')==='1';
 const DATA_VERSION=JAPANESE_TEST?'20261010-jp3':'20261009-11',packedReferences=new Map(),packedLoads=new Map(),packedSizes=new Map();let referencePacks=new Map(),packedBytes=0;
 let preparedRecovered=new Set();
 let detailSpec=null,detailIndex=null,detailLoad=null;
@@ -77,6 +78,12 @@ async function referenceFeatures(entry,enhance=false){
  const raw=fromBase64(entry.points),view=new DataView(raw.buffer),points=[];
  for(let i=0;i<raw.length;i+=4)points.push({x:view.getUint16(i,true)/16,y:view.getUint16(i+2,true)/16});
  const f={bytes:fromBase64(entry.orb),points};if(featuresCache.size>100)featuresCache.delete(featuresCache.keys().next().value);featuresCache.set(entry.id,f);return f;
+}
+// A close visual descriptor is a reason to compare, never proof of an edition.
+function possibleReprint(a,b){
+ if(a.name!==b.name)return false;
+ if(V.normaliseNumber(a.localId)===V.normaliseNumber(b.localId))return true;
+ return (CHECK_REPRINTS||(JAPANESE_TEST&&lang==='ja'))&&V.vectorDistance(a.v,b.v)<.12;
 }
 function publicEntry(c){return {id:c.id,name:c.name,localId:c.localId,printedNumber:c.printedNumber,referenceLang:c.referenceLang,image:c.image,lang:c.lang||lang,setId:c.setId||c.id.slice(0,c.id.lastIndexOf('-')),setName:c.setName,total:c.total};}
 function imageURL(c){return c.image+(/\.(png|jpg|webp)$/.test(c.image)?'':'/low.webp');}
@@ -229,8 +236,8 @@ async function analyse(data){
   const locatedIndex=catalogLookups().positions.get(detailed?.id||located?.id)??-1;
   if(locatedIndex>=0&&!shortlist.some(s=>s.index===locatedIndex))shortlist.push({index:locatedIndex,distance:Math.min(V.vectorDistance(upright,entries[locatedIndex].v),V.vectorDistance(inverted,entries[locatedIndex].v))});
   const top=entries[shortlist[0]?.index];if(!top)return {kind:'reject',reason:'Prépare au moins une extension dans le catalogue visuel.',candidates:[]};
-  // Include same-name/number printings even if the artwork shortlist missed them.
-  const siblings=catalogLookups().byName.get(top.name).filter(({e})=>(V.normaliseNumber(e.localId)===V.normaliseNumber(top.localId)||JAPANESE_TEST&&lang==='ja'&&V.vectorDistance(e.v,top.v)<.12));
+  // Check both the initial shortlist leader and the final geometric winner.
+  const siblings=catalogLookups().byName.get(top.name).filter(({e})=>possibleReprint(top,e));
   for(const {e,i} of siblings)if(!shortlist.some(s=>s.index===i))shortlist.push({index:i,distance:Math.min(V.vectorDistance(upright,e.v),V.vectorDistance(inverted,e.v))});
   const ranks=[];let unavailable=0;
   // At most 16 normal candidates plus explicit reprints; three reference downloads at a time.
@@ -257,10 +264,11 @@ async function analyse(data){
   ranks.sort((a,b)=>b.evidence-a.evidence||a.distance-b.distance);
   if(!ranks.length)return {kind:'reject',reason:'Les références ne sont pas accessibles. Vérifie ta connexion pour ce premier scan ; les références déjà préparées restent locales.',candidates:[],unavailable,ms:Math.round(performance.now()-t)};
   const winner=ranks[0];const missing=(catalogLookups().unindexed.get(winner?.name)||[]).filter(c=>V.normaliseNumber(c.localId)===V.normaliseNumber(winner.localId));
-  // JP TEST: close same-name printings may reuse artwork with a different number.
-  // Nominate and expose those editions; a colour descriptor cannot resolve them.
   const winnerEntry=entries[catalogLookups().positions.get(winner.id)];
-  const variantRivals=catalogLookups().byName.get(winner.name).map(({e})=>e).filter(e=>e.id!==winner.id&&(V.normaliseNumber(e.localId)===V.normaliseNumber(winner.localId)||JAPANESE_TEST&&lang==='ja'&&V.vectorDistance(e.v,winnerEntry.v)<.12));
+  const variantRivals=catalogLookups().byName.get(winner.name).map(({e})=>e)
+    .filter(e=>e.id!==winner.id&&possibleReprint(winnerEntry,e));
+  // Reserve the limited comparison slots for the closest reprints first.
+  if(CHECK_REPRINTS)variantRivals.sort((a,b)=>V.vectorDistance(a.v,winnerEntry.v)-V.vectorDistance(b.v,winnerEntry.v));
   const kind=V.decision(ranks,missing.length>0||unavailable>0||variantRivals.length>0||winner.referenceLang&&winner.referenceLang!==lang);
   const candidates=ranks.filter((r,i)=>i===0||r.inliers>=8&&r.coverage>=.06).slice(0,3);
   for(const rival of variantRivals){if(!candidates.some(c=>c.id===rival.id)&&candidates.length<5)candidates.push(ranks.find(r=>r.id===rival.id)||{...publicEntry(rival),unverified:true});}

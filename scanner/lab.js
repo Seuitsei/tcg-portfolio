@@ -6,6 +6,22 @@ const examples={
  en:['base1-4','en/base/base1/4'],
  ja:['S12a-177','ja/S/S12a/177']
 };
+function reportRow(mode,expected,result,elapsed){
+ const [verdict]=score(mode,expected,result);
+ return {view:tests[mode],expected:mode?expected:null,verdict,kind:result.kind,
+  ids:(result.candidates||[]).map(c=>c.id),ms:Math.round(elapsed),
+  unavailable:result.unavailable||0,reason:result.reason||''};
+}
+function offerReport(report){
+ const button=$('#report');
+ button.hidden=!report.rows.length;
+ button.onclick=()=>{
+  const link=document.createElement('a');
+  const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
+  link.download='scanner-'+report.version+'-'+report.language+'.json';
+  link.href=url;link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+ };
+}
 const tests=['Sans carte','Nette','Inclinée','Faible lumière','Reflet','Partiellement masquée'];
 let active,seq=0;
 function draw(mode,image){
@@ -73,62 +89,87 @@ window.addEventListener('pagehide',cancel);
 go.onclick=async()=>{
  if(active)return;
  const job=active={controller:new AbortController()};
- const [expected,path]=examples[lang.value];
- go.hidden=lang.disabled=true;stop.hidden=false;
- $('#rows').replaceChildren();bar.value=0;
- $('#result').textContent='Référence attendue · '+expected;
+ const batch=$('#batch'),locale=lang.value;
+ const report={version:'2.8',language:locale,source:'TCGdex / vues simulées',started:new Date().toISOString(),rows:[]};
+ $('#report').hidden=true;
+ const paths=locale==='ja'?['S/S12a/001','S/S12a/050','S/S12a/100','S/S12a/150','S/S12a/200']:
+   ['base/base1/5','base/base1/25','xy/g1/3','xy/xy2/1','sv/sv02/004','sv/sv04.5/001','swsh/swsh1/1','sv/sv01/001'];
+ const cards=[examples[locale]];
+ if(batch.checked)for(const path of paths){
+  const [,set,num]=path.split('/');
+  cards.push([set+'-'+num,locale+'/'+path]);
+ }
+ go.hidden=lang.disabled=batch.disabled=true;stop.hidden=false;
+ $('#rows').replaceChildren();bar.value=0;bar.max=1+cards.length*(tests.length-1);
+ $('#result').textContent='Préparation de '+cards.length+' référence(s)';
  draw(0);state.textContent='Préparation du moteur…';
- let ok=0,wrong=0,skipped=0,photo;
+ let ok=0,wrong=0,strong=0,seen=0,skipped=0,photo,blank=false;
  try{
-  job.worker=new Worker('scanner/worker.js?jp=20261010&v=2.7');
-  const summary=await request(job,'init',{lang:lang.value});
-  $('#result').textContent=summary.count+' entrées · référence '+expected;
-  for(let mode=0;mode<tests.length;mode++){
+  job.worker=new Worker('scanner/worker.js?jp=20261010&editions=1&v=2.8');
+  const summary=await request(job,'init',{lang:locale});
+  $('#result').textContent=summary.count+' entrées';
+  for(const [index,[expected,path]] of cards.entries()){
    if(job.stopped)break;
-   if(mode===1){
-    state.textContent='Chargement de la référence…';
-    const timer=setTimeout(()=>job.controller.abort(),20000);
-    try{
-     const r=await fetch('https://assets.tcgdex.net/'+path+'/low.webp',{signal:job.controller.signal});
-     if(!r.ok)throw Error('Image non disponible');
-     photo=await createImageBitmap(await r.blob());
-    }catch{
-     if(!job.stopped){
-      skipped=tests.length-1;
-      line(mode,false,'Référence indisponible','Les cinq essais avec carte sont ignorés. Vérifie la connexion au catalogue TCGdex.');
-     }
-     break;
-    }finally{clearTimeout(timer)}
-   }
-   if(job.stopped)break;
-   state.textContent=(mode+1)+' / '+tests.length+' · '+tests[mode];
-   draw(mode,photo);
-   const image=ctx.getImageData(0,0,540,720),start=performance.now();
-   const result=await request(job,'analyse',{image,manual:true,alreadyCropped:false,independent:true},[image.data.buffer]);
-   const [key,label]=score(mode,expected,result);
-   if(key==='ok')ok++;
-   if(key==='wrong')wrong++;
-   line(mode,key==='ok',label,[result.candidates?.[0]?.id,Math.round(performance.now()-start)+' ms',result.reason].filter(Boolean).join(' · '));
-   if(result.preview?.data&&result.candidates?.length){
-    const button=document.createElement('button');
-    button.className='compare-action';
-    button.textContent='Comparer les images';
-    button.onclick=async()=>{
+   photo?.close();photo=null;
+   for(let mode=index?1:0;mode<tests.length;mode++){
+    if(job.stopped)break;
+    if(mode===1){
+     state.textContent='Chargement de '+expected+'…';
+     job.controller=new AbortController();
+     const timer=setTimeout(()=>job.controller.abort(),20000);
      try{
-      const {compareCards}=await import('./compare.js?v=1');
-      if(button.isConnected)compareCards(result.preview,result.candidates);
-     }catch{button.textContent='Comparaison indisponible · réessayer'}
-    };
-    $('#rows').lastElementChild.append(button);
+      const r=await fetch('https://assets.tcgdex.net/'+path+'/low.webp',{signal:job.controller.signal});
+      if(!r.ok)throw Error('Image non disponible');
+      photo=await createImageBitmap(await r.blob());
+     }catch{
+      if(!job.stopped){
+       report.rows.push({expected,verdict:'skipped',views:tests.slice(1)});
+       skipped+=tests.length-1;
+       bar.value+=tests.length-1;
+       line(mode,false,expected+' · Référence indisponible','Cinq essais ignorés.');
+      }
+      break;
+     }finally{clearTimeout(timer)}
+    }
+    if(job.stopped)break;
+    state.textContent=expected+' · '+(bar.value+1)+' / '+bar.max+' · '+tests[mode];
+    draw(mode,photo);
+    const image=ctx.getImageData(0,0,540,720),start=performance.now();
+    const result=await request(job,'analyse',{image,manual:true,alreadyCropped:false,independent:true},[image.data.buffer]);
+    const row=reportRow(mode,expected,result,performance.now()-start);
+    report.rows.push(row);
+    const [key,label]=score(mode,expected,result);
+    if(mode){
+     seen++;
+     if(key==='ok'){ok++;if(result.kind==='strong')strong++}
+    }else blank=key==='ok';
+    if(key==='wrong')wrong++;
+    line(mode,key==='ok',mode?expected+' · '+label:label,[result.candidates?.[0]?.id,row.ms+' ms',result.reason].filter(Boolean).join(' · '));
+    if(result.preview?.data&&result.candidates?.length){
+     const button=document.createElement('button');
+     button.className='compare-action';
+     button.textContent='Comparer les images';
+     button.onclick=async()=>{
+      try{
+       const {compareCards}=await import('./compare.js?v=2');
+       if(button.isConnected)compareCards(result.preview,result.candidates);
+      }catch{button.textContent='Comparaison indisponible · réessayer'}
+     };
+     $('#rows').lastElementChild.append(button);
+    }
+    bar.value++;
    }
-   bar.value=mode+1;
   }
   state.textContent=job.stopped?'Tests arrêtés':skipped?'Tests incomplets':'Tests terminés';
-  $('#result').textContent=ok+' / '+bar.value+' résultats attendus · '+wrong+' erreur(s) forte(s) · '+(tests.length-bar.value)+' non exécuté(s)';
+  $('#result').textContent=ok+' / '+seen+' vues avec la bonne carte en tête · '+strong+' fortes correctes · '+wrong+' erreurs fortes · fond vide '+(blank?'rejeté':'à vérifier')+' · '+(skipped+bar.max-bar.value)+' non exécuté(s)';
  }catch(e){state.textContent=job.stopped?'Tests arrêtés':'Test interrompu · '+e.message}
  finally{
+  report.status=state.textContent;
+  report.planned=bar.max;
+  report.notRun=skipped+bar.max-bar.value;
+  offerReport(report);
   photo?.close();
   job.worker?.terminate();
-  active=null;go.hidden=lang.disabled=false;stop.hidden=true;
+  active=null;go.hidden=lang.disabled=batch.disabled=false;stop.hidden=true;
  }
 };

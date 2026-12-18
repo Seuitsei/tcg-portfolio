@@ -41,3 +41,19 @@ Le diagnostic dans le navigateur charge le vrai moteur et une image TCGdex par l
 | EN | base1-4 | 5/5 | 0 | 5 | Oui |
 
 Les cartes française et anglaise ont des rééditions proches. La vue japonaise avec reflet a demandé confirmation. L’échantillon est limité à trois références, dont deux versions linguistiques de la même carte. Le diagnostic utilise la voie manuelle, sans caméra physique. Il reste à mesurer la vitesse d’Auto et la netteté sur smartphone.
+
+## 02.8 — Rééditions et diagnostic élargi
+
+Avec le paramètre de worker `editions=1`, le scanner compare aussi en français et anglais les cartes de même nom et de numéros différents dont la distance visuelle est inférieure à 0,12. Ce seuil, déjà utilisé pour le japonais, sert à proposer des alternatives et à bloquer une validation forte. La proximité ne prouve pas l’identité de l’édition. Le classement géométrique reste prioritaire. Les places restantes dans la comparaison vont en priorité aux rééditions les plus proches.
+
+Dans **Comparer les cartes**, les boutons **Bas gauche** et **Bas droit** agrandissent le même coin des deux images. Saisir le numéro imprimé (par exemple 004/102) affiche la proposition correspondante si elle est unique parmi les références présentées. Les zéros initiaux sont facultatifs. Certains totaux sont absents ou différents du tirage imprimé. Vérifier le logo et l’année. La saisie ne modifie ni le classement ni la décision Auto. Il n’y a pas encore d’OCR.
+
+Dans **Tests de reconnaissance**, cocher **Lot étendu** avant de lancer chaque langue. Le test utilise neuf références en français, six en japonais et neuf en anglais. Chaque référence fournit cinq vues simulées. Le fond vide est compté séparément. Le lot inclut des rééditions difficiles, notamment g1-3 et xy2-1. Le japonais reste limité à S12a. Le temps inclut les chargements de références à la demande.
+
+**Exporter les résultats JSON** enregistre localement les identifiants attendus et proposés, le verdict, la durée et les éventuels problèmes de disponibilité, sans pixels. Les essais ignorés ne sont pas inclus dans le taux de réussite. Conserver les rapports avec la version et les conditions du test. Les vues issues du catalogue ne permettent pas de mesurer la précision sur des photos indépendantes.
+
+Commande de vérification sous Bash et Node 24 :
+
+```sh
+node --test tests/{auto-v2,catalog-v2,frame-quality,rank-vectors,lab,pack-v2,queue-v2}.cjs tests/{compare-v2,demo-v2,editions-v2}.mjs
+```

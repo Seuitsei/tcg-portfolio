@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fr"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e1014"><title>Tests de reconnaissance · Scanner V2</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:660px;padding:24px 18px 48px;background:#0e1014;color:white;font:16px/1.45 system-ui,sans-serif}
+a,b{color:#bcff78}a{text-decoration:none}h1{font-size:clamp(24px,6vw,32px);line-height:1.15;letter-spacing:-.03em}
+p,small{color:#bac1ca}small{display:block;margin-top:5px}
+button,select{min-height:46px;font:inherit;border:0;border-radius:12px;padding:8px 12px;color:white;background:#292d35}
+button{color:#13180f;background:#bcff78;font-weight:650}button:disabled,select:disabled{opacity:.55}
+nav,section{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+select{flex:1}section{margin:22px 0;flex-wrap:nowrap}
+canvas{width:26%;border-radius:8px;background:#181b21}
+progress{accent-color:#bcff78;width:100%;height:8px}
+article{border-top:1px solid #343943;padding:14px 0}
+em{display:block;font-style:normal;color:#ffcb88}
+#stop{background:#ffcb88}#result{color:white;font-weight:600}
+</style><link rel="stylesheet" href="scanner/compare.css?v=1"></head>
+<body>
+<a href="index.html">← Scanner</a>
+<h1>Tests de reconnaissance</h1>
+<p><a href="index.html?demo=auto&amp;v=2.9">Tester la capture automatique sans caméra →</a></p>
+<small>Le test Auto simule un mouvement après une première lecture forte. La série doit recommencer avant le déclenchement.</small>
+<h2>Tests sur image fixe</h2>
+<p>Cinq vues par carte et un fond vide. Le lot étendu teste plusieurs cartes successivement. Aucune photo personnelle ni caméra. Le premier chargement peut être volumineux.</p>
+<label><input id="batch" type="checkbox"> Lot étendu (plusieurs minutes)</label><p><a id="series" href="scanner-test.html?series=2">Tester trois autres séries avec un reflet différent →</a></p><nav><select id="lang" aria-label="Langue"><option value="fr">Français</option><option value="ja">Japonais</option><option value="en">Anglais</option></select>
+<button id="go">Lancer les tests</button><button id="stop" hidden>Arrêter</button></nav>
+<section><canvas width="540" height="720" aria-label="Image en cours de test"></canvas>
+<div style="flex:1;min-width:0"><div id="state" role="status">Prêt pour 6 tests</div><progress max="6" value="0"></progress></div></section>
+<p id="result"></p><button id="report" hidden>Exporter les résultats JSON</button><div id="rows"></div>
+<small>Les tests utilisent des images de référence du catalogue TCGdex. Ils permettent de vérifier le fonctionnement du moteur sur cet appareil. Ils ne mesurent pas la précision sur de vraies cartes.</small>
+<script type="module" src="scanner/lab.js?v=5"></script></body></html>

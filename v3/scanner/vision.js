@@ -7,8 +7,51 @@ const WIDTH=252,HEIGHT=352,REGIONS=[[0,0,1,1],[.07,.13,.86,.43]];
 const dispose=(...xs)=>xs.forEach(x=>{if(x&&typeof x.delete==='function')x.delete()});
 function normaliseNumber(value){const s=String(value||'').trim().toUpperCase().replace(/\s/g,'');if(/^[A-Z]+\d+-\d+$/.test(s))return s;return s.replace(/(^|\/)([A-Z]*)(0+)(?=\d)/g,'$1$2');}
 function orderPoints(points){
- const p=points.slice().sort((a,b)=>a.y-b.y),top=p.slice(0,2).sort((a,b)=>a.x-b.x),bottom=p.slice(2).sort((a,b)=>b.x-a.x);
- return [...top,...bottom];
+ // Keep the winding, then put the shorter opposite edges across the card.
+ const x=points.reduce((s,p)=>s+p.x,0)/4,y=points.reduce((s,p)=>s+p.y,0)/4;
+ const q=points.slice().sort((a,b)=>Math.atan2(a.y-y,a.x-x)-Math.atan2(b.y-y,b.x-x));
+ const sides=q.map((p,i)=>Math.hypot(p.x-q[(i+1)%4].x,p.y-q[(i+1)%4].y));
+ if(sides[0]+sides[2]>sides[1]+sides[3])q.push(q.shift());
+ if(q[0].y+q[1].y>q[2].y+q[3].y)q.push(...q.splice(0,2));
+ return q;
+}
+// Estimate the background colour from the perimeter. Work in colour
+// differences so changes in brightness alone do not outline every tile.
+function colourMask(cv,small,mask){
+ const {cols:w,rows:h,data:p}=small,rg=[],bg=[];
+ for(let y=0;y<h;y+=5)for(let x=0;x<w;x+=5){
+  if(x>6&&x<w-7&&y>6&&y<h-7)continue;
+  const i=4*(y*w+x);rg.push(p[i]-p[i+1]);bg.push(p[i+2]-p[i+1]);
+ }
+ const median=a=>a.slice().sort((a,b)=>a-b)[a.length>>1];
+ const r=median(rg),b=median(bg);
+ const spread=median(rg.map((u,j)=>Math.max(Math.abs(u-r),Math.abs(bg[j]-b))));
+ if(spread>22)return false;
+ const limit=Math.max(9,spread*3+4);
+ mask.create(h,w,cv.CV_8U);
+ const out=mask.data;
+ let n=0;
+ for(let j=0,i=0;j<out.length;j++,i+=4){
+  const u=p[i]-p[i+1]-r,v=p[i+2]-p[i+1]-b;
+  if(Math.abs(u)>limit||Math.abs(v)>limit){out[j]=255;n++}else out[j]=0;
+ }
+ if(n<out.length*.04||n>out.length*.9)return false;
+ const kernel=cv.Mat.ones(9,9,cv.CV_8U);
+ try{cv.morphologyEx(mask,mask,cv.MORPH_CLOSE,kernel)}finally{kernel.delete()}
+ return true;
+}
+// Exclude flat patches and blank pieces of paper before ranking quadrilaterals.
+function hasDetail(gray,pts){
+ const data=gray.data,w=gray.cols;
+ let count=0;
+ for(let j=2;j<=18;j++)for(let i=2;i<=18;i++){
+  const u=i/20,v=j/20;
+  const x=(1-v)*((1-u)*pts[0].x+u*pts[1].x)+v*((1-u)*pts[3].x+u*pts[2].x);
+  const y=(1-v)*((1-u)*pts[0].y+u*pts[1].y)+v*((1-u)*pts[3].y+u*pts[2].y);
+  const k=Math.round(y)*w+Math.round(x);
+  if(Math.abs(data[k-1]-data[k+1])+Math.abs(data[k-w]-data[k+w])>16&&++count>=8)return true;
+ }
+ return false;
 }
 function descriptor(cv,rgba){
  const out=new Int8Array(216);let offset=0;
@@ -89,8 +132,11 @@ function detect(cv,source,refine=false){
  try{
   cv.resize(source,small,new cv.Size(Math.round(source.cols*scale),Math.round(source.rows*scale)),0,0,cv.INTER_AREA);
   cv.cvtColor(small,gray,cv.COLOR_RGBA2GRAY);cv.GaussianBlur(gray,blur,new cv.Size(5,5),0);
-  for(let pass=0;pass<2;pass++){
-   if(pass===0)cv.Canny(blur,edges,35,110);else cv.adaptiveThreshold(blur,edges,255,cv.ADAPTIVE_THRESH_GAUSSIAN_C,cv.THRESH_BINARY,31,5);
+  for(let pass=0;pass<3;pass++){
+   if(pass===2){
+    if(best&&best.fitted&&best.score>.22&&Math.abs(best.ratio-63/88)<.12)break;
+    if(!colourMask(cv,small,edges))break;
+   }else if(pass===0)cv.Canny(blur,edges,35,110);else cv.adaptiveThreshold(blur,edges,255,cv.ADAPTIVE_THRESH_GAUSSIAN_C,cv.THRESH_BINARY,31,5);
    const contours=new cv.MatVector(),hierarchy=new cv.Mat(),kernel=cv.Mat.ones(3,3,cv.CV_8U);
    try{
     if(pass===0)cv.morphologyEx(edges,edges,cv.MORPH_CLOSE,kernel);
@@ -110,11 +156,16 @@ function detect(cv,source,refine=false){
       const ratio=(lengths[0]+lengths[2])/(lengths[1]+lengths[3]);
       if(ratio<.48||ratio>.96||Math.max(lengths[0]/lengths[2],lengths[2]/lengths[0],lengths[1]/lengths[3],lengths[3]/lengths[1])>1.65)continue;
       let maxCos=0;for(let j=0;j<4;j++){const p=pts[j],a=pts[(j+3)%4],b=pts[(j+1)%4];maxCos=Math.max(maxCos,Math.abs(((a.x-p.x)*(b.x-p.x)+(a.y-p.y)*(b.y-p.y))/(Math.hypot(a.x-p.x,a.y-p.y)*Math.hypot(b.x-p.x,b.y-p.y))));}
-      if(maxCos>.52)continue;
+      if(maxCos>.52||!hasDetail(gray,pts))continue;
       const cx=pts.reduce((s,p)=>s+p.x,0)/4/small.cols,cy=pts.reduce((s,p)=>s+p.y,0)/4/small.rows;
       // Adaptive thresholding can form a wider halo around a crisp edge.
       const score=fraction*1.7-(refine&&pass===1 ? .22 : 0)-Math.abs(Math.log(ratio/(63/88)))*.23-Math.hypot(cx-.5,cy-.5)*.2;
-      if(!best||score>best.score)best={score,fraction,points:(refine?fitCorners(pts,contour.data32S,small.cols,small.rows):pts).map(p=>({x:refine?(p.x+.5)*source.cols/small.cols-.5:p.x/scale,y:refine?(p.y+.5)*source.rows/small.rows-.5:p.y/scale})),ratio};
+      const corners=refine?fitCorners(pts,contour.data32S,small.cols,small.rows):pts;
+      // Busy backgrounds can attach a row of tiles to the card outline.
+      // Prefer four fitted lines over an irregular hull of comparable size.
+      const fitted=corners!==pts;
+      const rank=score-(refine&&!fitted ? .20 : 0);
+      if(!best||rank>best.score)best={score:rank,fitted,fraction,points:corners.map(p=>({x:(p.x+.5)*source.cols/small.cols-.5,y:(p.y+.5)*source.rows/small.rows-.5})),ratio};
      }finally{dispose(contour,poly,hull);}
     }
    }finally{dispose(contours,hierarchy,kernel);}

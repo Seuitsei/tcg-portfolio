@@ -1,5 +1,5 @@
 'use strict';
-importScripts('vision.js?v=316','reference-packs.js?v=20261217-27','detail-index.js?v=20261009-11');
+importScripts('vision.js?v=3110','reference-packs.js?v=20261217-27','detail-index.js?v=20261009-11');
 const JAPANESE_TEST=typeof location!=='undefined'&&new URLSearchParams(location.search).get('jp')==='20261010',JP_ROOT=JAPANESE_TEST?'data/japanese-test/':'data/';
 const CHECK_REPRINTS=typeof location!=='undefined'&&new URLSearchParams(location.search).get('editions')==='1';
 const CHECK_GLARE=typeof location!=='undefined'&&new URLSearchParams(location.search).get('glare')==='1';
@@ -165,11 +165,15 @@ async function classify(data){
  try{
   const full=data.imported&&Math.abs(scene.cols/scene.rows-63/88)<.035;
   const box=V.detect(engine,scene,true);
-  if(data.camera)data.frameBox=box;
+  data.frameBox=box;
   card=box?V.warp(engine,scene,box.points):scene;
   reverse=new engine.Mat();engine.rotate(card,reverse,engine.ROTATE_180);
   const queries=[V.descriptor(engine,card),V.descriptor(engine,reverse)];
-  if(box&&full)queries.push(V.descriptor(engine,scene));
+  if(box&&full){
+   queries.push(V.descriptor(engine,scene));
+   engine.rotate(scene,reverse,engine.ROTATE_180);
+   queries.push(V.descriptor(engine,reverse));
+  }
   if(!box&&!full)for(const sample of V.sceneSamples(engine,scene).filter((_,i)=>i===4||i===6))queries.push(sample.v);
   const ranked=TCGLanguages.codes.map(code=>({code,...TCGLanguages.rank(routing[code].bytes,queries)})).sort((a,b)=>a.distance-b.distance);
   const quick=TCGLanguages.decide(ranked);
@@ -322,9 +326,17 @@ async function printReference(entry){
  const bytes=await fetchBytes(url,2000);
  const bitmap=await createImageBitmap(new Blob([bytes]));
  try{
-  const canvas=new OffscreenCanvas(V.WIDTH,V.HEIGHT),ctx=canvas.getContext('2d');
-  ctx.drawImage(bitmap,0,0,V.WIDTH,V.HEIGHT);
-  const pixels=ctx.getImageData(0,0,V.WIDTH,V.HEIGHT).data;
+  // Use the same linear interpolation as the perspective correction.
+  // Browser canvas smoothing otherwise varies on very small printed numbers.
+  const canvas=new OffscreenCanvas(bitmap.width,bitmap.height),ctx=canvas.getContext('2d');
+  ctx.drawImage(bitmap,0,0);
+  let src,resized,pixels;
+  try{
+   src=engine.matFromImageData(ctx.getImageData(0,0,bitmap.width,bitmap.height));
+   resized=new engine.Mat();
+   engine.resize(src,resized,new engine.Size(V.WIDTH,V.HEIGHT),0,0,engine.INTER_LINEAR);
+   pixels=resized.data.slice();
+  }finally{V.dispose(src,resized)}
   if(printPixels.size>=8)printPixels.delete(printPixels.keys().next().value);
   printPixels.set(url,pixels);
   return pixels;
@@ -416,6 +428,14 @@ async function analyse(data){
   }
   checkAnalysis();
  }
+ // Try a consistent outline first. If the printed features do not support
+ // that crop, let the original scene search locate the card independently.
+ if(data.manual&&!data.alreadyCropped&&data.frameBox){
+  const first=await analyseView({...data,outlineOnly:true});
+  const hit=first.candidates?.[0];
+  if(first.kind!=='reject'&&hit?.inliers>=20&&hit.coverage>=.18&&hit.ratio>=.53&&hit.distance<=.36)return first;
+  checkAnalysis();
+ }
  return analyseView(data);
 }
 async function analyseView(data){
@@ -426,8 +446,8 @@ async function analyseView(data){
  try{
   const captured=data.alreadyCropped?null:V.capturePoints(data.points,src.cols,src.rows);
   let detailed=null;
-  let detection=data.alreadyCropped?null:captured?{points:captured}:data.camera&&data.frameBox!==undefined?data.frameBox:V.detect(engine,src,data.camera===true);
-  if(!data.alreadyCropped&&(data.manual||!detection)){const details=await locateCard(src,JAPANESE_TEST&&lang==='ja');if(details){detailed=details;detection={points:V.capturePoints(details.points,src.cols,src.rows)};}}
+  let detection=data.alreadyCropped?null:captured?{points:captured}:data.frameBox!==undefined?data.frameBox:V.detect(engine,src,true);
+  if(!data.outlineOnly&&!data.alreadyCropped&&(data.manual||!detection)){const details=await locateCard(src,JAPANESE_TEST&&lang==='ja');if(details){detailed=details;detection={points:V.capturePoints(details.points,src.cols,src.rows)};}}
   if(data.alreadyCropped){card=new engine.Mat();engine.resize(src,card,new engine.Size(V.WIDTH,V.HEIGHT),0,0,engine.INTER_AREA);}
   else if(detection)card=V.warp(engine,src,detection.points);
   else return {kind:'reject',reason:'Carte non localisée. Centre une seule carte entière, puis reprends une photo.',candidates:[],ms:performance.now()-t};

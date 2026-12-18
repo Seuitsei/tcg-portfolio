@@ -106,13 +106,84 @@ async function loadDetailIndex(){
  if(!detailLoad){const spec=detailSpec;detailLoad=(async()=>{const key='detail:'+spec.sha256;let bytes=await cacheGet(key);if(!bytes){const parts=await Promise.all(spec.files.map(async part=>{const bytes=await fetchBytes('data/'+part.file+'?v='+spec.sha256,45000);if(bytes.byteLength!==part.bytes)throw Error('Index de détails incomplet.');return bytes;}));const joined=new Uint8Array(spec.bytes);let offset=0;for(const part of parts){joined.set(new Uint8Array(part),offset);offset+=part.byteLength;}const packed=joined.buffer;if(packed.byteLength!==spec.bytes)throw Error('Index de détails incomplet.');bytes=await unpackGzip(packed);if(bytes.byteLength!==spec.rawBytes)throw Error('Index de détails incomplet.');await cachePut(key,bytes);}const parsed=ScannerDetailIndex.decode(bytes,spec.ids);if(detailSpec===spec)detailIndex=parsed;return parsed;})().finally(()=>detailLoad=null);}
  try{return await detailLoad;}catch{return null;}
 }
+let routing=null,loadedCode=null;
+const probeCache=new Map();
+async function prepareLanguages(){
+ importScripts('languages.js?v=315');
+ postMessage({type:'progress',text:'Préparation FR, JP et EN…'});
+ await engineReady;
+ const indexes=await Promise.all(TCGLanguages.codes.map(async code=>{
+  const prefix=(code==='ja'?JP_ROOT:'data/')+'vectors-'+code;
+  const [meta,blob]=await Promise.all([getJSON(prefix+'.json?v='+DATA_VERSION),fetchBytes(prefix+'.bin?v='+DATA_VERSION,45000)]);
+  if(!meta.cards.length||blob.byteLength!==meta.cards.length*216)throw Error('Index de langue incomplet');
+  return [code,{meta,blob,bytes:new Int8Array(blob)}];
+ }));
+ routing=Object.fromEntries(indexes);
+ return {count:indexes.reduce((n,[,r])=>n+r.meta.cards.length,0)};
+}
+async function probeReference(row){
+ const e=routing[row.code].meta.cards[row.index];
+ if(!e?.image?.startsWith('https://assets.tcgdex.net/'+row.code+'/'))return null;
+ const url=imageURL(e);
+ if(probeCache.has(url))return probeCache.get(url);
+ const bytes=await fetchBytes(url,8500),image=await createImageBitmap(new Blob([bytes]));
+ let mat;
+ try{
+  const c=new OffscreenCanvas(image.width,image.height),ctx=c.getContext('2d');
+  ctx.drawImage(image,0,0);
+  mat=engine.matFromImageData(ctx.getImageData(0,0,image.width,image.height));
+  const result=V.features(engine,mat,false,true);
+  if(probeCache.size>=12)probeCache.delete(probeCache.keys().next().value);
+  probeCache.set(url,result);return result;
+ }finally{image.close();V.dispose(mat)}
+}
+async function classify(data){
+ const scene=engine.matFromImageData(data.image);
+ let card,reverse;
+ try{
+  const full=data.imported&&Math.abs(scene.cols/scene.rows-63/88)<.035;
+  const box=V.detect(engine,scene,true);
+  card=box?V.warp(engine,scene,box.points):scene;
+  reverse=new engine.Mat();engine.rotate(card,reverse,engine.ROTATE_180);
+  const queries=[V.descriptor(engine,card),V.descriptor(engine,reverse)];
+  if(box&&full)queries.push(V.descriptor(engine,scene));
+  if(!box&&!full)for(const sample of V.sceneSamples(engine,scene).filter((_,i)=>i===4||i===6))queries.push(sample.v);
+  const ranked=TCGLanguages.codes.map(code=>({code,...TCGLanguages.rank(routing[code].bytes,queries)})).sort((a,b)=>a.distance-b.distance);
+  const quick=TCGLanguages.decide(ranked);
+  if(quick.sure)return quick;
+  const query=V.features(engine,full?scene:card,false,true);
+  await Promise.allSettled(ranked.filter(r=>r.distance<=ranked[0].distance+.17).map(async r=>{
+   const ref=await probeReference(r);
+   if(!ref)return;
+   const check=V.verify(engine,query,ref);
+   Object.assign(r,{checked:true,matches:check.inliers,coverage:check.coverage,ratio:check.ratio});
+  }));
+  checkAnalysis();
+  return TCGLanguages.decide(ranked);
+ }finally{if(card!==scene)V.dispose(card);V.dispose(reverse,scene)}
+}
+async function multilingual(data){
+ const guess=TCGLanguages.codes.includes(data.forceLanguage)?{code:data.forceLanguage,sure:true}:await classify(data);
+ checkAnalysis();
+ if(loadedCode!==guess.code){
+  loadedCode=null;
+  await init({lang:guess.code});
+  loadedCode=guess.code;
+ }
+ checkAnalysis();
+ const result=await analyse(data);
+ if(!guess.sure&&result.kind==='strong')result.kind='candidates';
+ if(!guess.sure&&result.kind!=='reject')result.reason='Langue incertaine. Vérifie la langue et le numéro.';
+ return {...result,detected:guess.code,uncertain:!guess.sure};
+}
 async function init(data){
+ if(data.lang==='auto')return prepareLanguages();
  lookups=null;lang=data.lang||'fr';entries=[];featuresCache.clear();packedReferences.clear();packedLoads.clear();packedSizes.clear();packedBytes=0;gate.reset();located=null;lastLocate=-Infinity;
  detailSpec=null;detailIndex=null;detailLoad=null;
  postMessage({type:'progress',text:'Chargement du catalogue et de l’index '+lang.toUpperCase()+'…'});
  const [[catalog,allSets,manifest],[global,blob,recovered,details]]=await Promise.all([
   Promise.all([getJSON((lang==='ja'?JP_ROOT+'catalog-ja.json':'data/catalog.json')+'?v='+DATA_VERSION),getJSON(lang==='ja'?JP_ROOT+'sets-ja.json':'data/sets.json'),getJSON('data/manifest.json')]),
-  Promise.all([getJSON((lang==='ja'?JP_ROOT:'data/')+'vectors-'+lang+'.json?v='+DATA_VERSION),fetchBytes((lang==='ja'?JP_ROOT:'data/')+'vectors-'+lang+'.bin?v='+DATA_VERSION),getJSON((lang==='ja'?JP_ROOT:'data/')+'recovered-references.json?v='+DATA_VERSION),getJSON((lang==='ja'?JP_ROOT:'data/')+'detail-index.json?v='+DATA_VERSION)])
+  Promise.all([routing?.[lang]?.meta??getJSON((lang==='ja'?JP_ROOT:'data/')+'vectors-'+lang+'.json?v='+DATA_VERSION),routing?.[lang]?.blob??fetchBytes((lang==='ja'?JP_ROOT:'data/')+'vectors-'+lang+'.bin?v='+DATA_VERSION),getJSON((lang==='ja'?JP_ROOT:'data/')+'recovered-references.json?v='+DATA_VERSION),getJSON((lang==='ja'?JP_ROOT:'data/')+'detail-index.json?v='+DATA_VERSION)])
  ]);
  allCards=lang==='ja'?catalog:catalog[lang];sets=lang==='ja'?allSets:allSets[lang];
  referencePacks=new Map(recovered.packs.filter(p=>p.lang===lang).map(p=>[p.key,p]));
@@ -388,7 +459,7 @@ async function handleMessage(event){
  const {id,type,...data}=event.data;const started=performance.now();
  try{
   let result;if(type==='init')result=await init(data);else{await engineReady;
-   if(type==='frame')result=await frame(data);else if(type==='analyse')result=await analyse(data);else if(type==='prepare')result=await prepareSet(data);else if(type==='search')result=search(data);else if(type==='setCards'){const set=sets.find(s=>s.id===data.setId);if(!set)throw Error('Extension inconnue.');result=allCards.filter(c=>(c.setId||c.id.slice(0,c.id.lastIndexOf('-')))===set.id).map(c=>({...publicEntry(c),setName:set.name})).sort((a,b)=>a.localId.localeCompare(b.localId,undefined,{numeric:true}));}else if(type==='reset'){gate.reset();located=null;lastLocate=-Infinity;result=true;}else throw Error('Commande inconnue.');
+   if(type==='frame')result=await frame(data);else if(type==='analyse')result=routing?await multilingual(data):await analyse(data);else if(type==='prepare')result=await prepareSet(data);else if(type==='search')result=search(data);else if(type==='setCards'){const set=sets.find(s=>s.id===data.setId);if(!set)throw Error('Extension inconnue.');result=allCards.filter(c=>(c.setId||c.id.slice(0,c.id.lastIndexOf('-')))===set.id).map(c=>({...publicEntry(c),setName:set.name})).sort((a,b)=>a.localId.localeCompare(b.localId,undefined,{numeric:true}));}else if(type==='reset'){gate.reset();located=null;lastLocate=-Infinity;result=true;}else throw Error('Commande inconnue.');
   }
   if(type==='analyse')result.referenceFailures=activeAnalysis?.referenceFailures||[];
   checkAnalysis();postMessage({id,type:'result',result,timing:{queueMs:started-event.queuedAt,workerMs:performance.now()-started}});

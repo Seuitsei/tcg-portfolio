@@ -5,6 +5,25 @@ const $=s=>document.querySelector(s);
 const video=$('video'), still=$('#still'), guide=$('#guide'), tools=$('.tools');
 const start=$('#start'), snap=$('#snap'), stop=$('#stop'), torch=$('#torch');
 const lang=$('#lang'), hint=$('#hint'), status=$('#status'), dialog=$('dialog');
+let forced='',lastDetected='fr';
+const languageBar=$('#languageBar');
+const labels={fr:'Français',ja:'Japonais',en:'Anglais'};
+function showLanguages(result){
+ if(!languageBar)return;
+ languageBar.hidden=language!=='auto';
+ if(languageBar.hidden)return;
+ const code=result.detected;
+ if(code&&result.kind!=='reject')lastDetected=code;
+ $('#languageNote').textContent=!code||result.kind==='reject'?'Réessayer cette image dans une langue précise':(forced?'Langue choisie':result.uncertain?'Langue à vérifier':'Langue détectée')+' · '+labels[code];
+ for(const button of languageBar.querySelectorAll('button')){
+  const current=button.dataset.code===code&&result.kind!=='reject';
+  button.disabled=current&&!result.uncertain;
+  button.setAttribute('aria-pressed',String(current));
+  button.onclick=()=>{
+   forced=button.dataset.code;checkId='';retrying=true;dialog.close();
+  };
+ }
+}
 const simulation=globalThis.location?.search?.split(/[?&]/).includes('demo=auto');
 let demo,simulationController;
 if(simulation){
@@ -31,7 +50,7 @@ let coverage,preloading=false;
 const countLabel=n=>n.toLocaleString('fr-FR');
 const fold=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 function showSets(){
-  const data=coverage?.[lang.value];
+  const data=lang.value==='auto'&&coverage?{sets:Object.entries(coverage).filter(([k])=>labels[k]).flatMap(([k,v])=>v.sets.map(row=>({...row,name:(k==='ja'?'JP':k.toUpperCase())+' · '+(row.name||row.id)})))}:coverage?.[lang.value];
   if(!data)return;
   const list=$('#extensions'),term=fold(filter.value);
   const rows=data.sets.filter(s=>fold(s.id+' '+(s.name||'')).includes(term)).filter(s=>{
@@ -58,13 +77,13 @@ function prepareLabel(){
   prepare.disabled=ready;
   prepare.textContent=preloading?'Annuler la préparation':ready?'Scanner prêt':'Préparer le scanner';
   prepare.setAttribute('aria-pressed',String(preloading));
-  if(ready)info.textContent='Scanner prêt pour cette langue. Certaines images peuvent encore nécessiter une connexion.';
+  if(ready)info.textContent=language==='auto'?'Index des langues prêts. Les références détaillées sont chargées selon la carte.':'Scanner prêt pour cette langue. Certaines images peuvent encore nécessiter une connexion.';
 }
 async function openLibrary(){
   if(busy||opening)return;
   disarm();
   const key=lang.value;
-  $('#library-title').textContent='Catalogue · '+({fr:'FR',ja:'JP',en:'EN'})[key];
+  $('#library-title').textContent='Catalogue · '+({auto:'FR / JP / EN',fr:'FR',ja:'JP',en:'EN'})[key];
   filter.value='';
   if($('#availability'))$('#availability').value='all';
   $('#extensions').replaceChildren();
@@ -80,6 +99,10 @@ async function openLibrary(){
       coverage=await response.json();
     }
     if(!library.open||key!==lang.value)return;
+    if(key==='auto'){
+      $('#stats').textContent='FR, JP et EN · Catalogue japonais partiel. Le premier scan charge les index des trois langues. Wi-Fi conseillé.';
+      showSets();return;
+    }
     const data=coverage[key];
     $('#stats').textContent=countLabel(data.indexed)+' cartes indexées sur '+countLabel(data.total)+' fiches dans la base fournie. '+(data.noCards?data.noCards+' extensions sans fiche.':'');
     showSets();
@@ -145,7 +168,8 @@ auto.onclick=()=>{
   auto.setAttribute('aria-pressed','true');
   status.textContent='Auto · stabilise la carte';
 };
-lang.onchange=()=>disarm();
+lang.onchange=()=>{disarm();try{localStorage.setItem('tcg:scan-language',lang.value)}catch{}};
+try{const saved=localStorage.getItem('tcg:scan-language');if(!simulation&&['auto','fr','ja','en'].includes(saved))lang.value=saved}catch{}
 // Also watch local changes such as a hand covering a corner.
 function changed(a,b){
   const width=120;
@@ -162,6 +186,10 @@ function changed(a,b){
   let delta=0;
   for(let i=1;i<a.length;i+=16)delta+=Math.abs(a[i]-b[i]);
   return delta>12*Math.ceil(a.length/16);
+}
+function readingKey(result){
+ const id=strongId(result);
+ return id&&result.detected?result.detected+'|'+id:id;
 }
 function strongId(result){
   const first=result.candidates?.[0];
@@ -210,7 +238,7 @@ async function checkPreview(token,sequence){
     status.textContent='Auto · vérification '+(confirmed+1)+'/3';
     const result=await request('analyse',{image,manual:false,camera:true,independent:true},[image.data.buffer]);
     if(epoch!==token||sequence!==motion)return;
-    const id=strongId(result);
+    const id=readingKey(result);
     if(!id||(expected&&expected!==id)){
       clearSequence();
       const variants=result.kind==='candidates'&&result.candidates?.length>1;
@@ -318,7 +346,7 @@ start.onclick=async()=>{
       if(token!==session)return;
       const timer=setTimeout(()=>controller.abort(),20000);
       try{
-        const fixture=await makeDemo(lang.value,video,guide,controller.signal);
+        const fixture=await makeDemo(lang.value==='auto'?'fr':lang.value,video,guide,controller.signal);
         if(token!==session){controller.abort();return}
         demo=fixture;
         source=demo.stream;
@@ -421,7 +449,7 @@ $('#view').onclick=async e=>{
 function request(type,data,transfer=[]){
   const id=++seq,worker=engine;
   return new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>fail('Délai dépassé. Vérifie ta connexion.'),type==='init'?180000:60000);
+    const timer=setTimeout(()=>fail('Délai dépassé. Vérifie ta connexion.'),type==='init'?180000:language==='auto'?120000:60000);
     abortRequest=()=>{
       // A manual shutter can reuse the loaded catalog. The worker drains cancelled
       // previews before processing new requests and replies carry unique IDs.
@@ -478,7 +506,7 @@ async function prepareEngine(){
   if(!engine||language!==lang.value){
     engine?.terminate();
     engine=null;
-    engine=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=314');
+    engine=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=315');
     language=lang.value;
     if(!armed&&!preloading)hint.textContent='Préparation du catalogue…';
     status.textContent='Chargement des références…';
@@ -487,6 +515,7 @@ async function prepareEngine(){
 }
 async function scan(){
   pending(true);
+  if(languageBar)languageBar.hidden=true;
   retry.hidden=true;
   hint.textContent='Analyse de la carte…';
   // Read a fresh buffer for every attempt. The worker takes ownership of it.
@@ -495,7 +524,7 @@ async function scan(){
   hint.textContent='Analyse de la carte…';
   status.textContent='Recherche des correspondances…';
   const before=performance.now();
-  const analyse=image=>request('analyse',{image,manual:true,camera:cameraStill,imported:!cameraStill,alreadyCropped:false,independent:true},[image.data.buffer]);
+  const analyse=image=>request('analyse',{image,manual:true,forceLanguage:forced,camera:cameraStill,imported:!cameraStill,alreadyCropped:false,independent:true},[image.data.buffer]);
   let result=await analyse(image);
   if(result.kind==='reject'&&cameraStill&&!checkId&&companion){
     const second=companion;companion=null;
@@ -513,13 +542,15 @@ async function scan(){
     finally{second.width=second.height=0}
   }
   if(companion){companion.width=companion.height=0;companion=null}
-  if(checkId&&strongId(result)!==checkId){
+  if(checkId&&readingKey(result)!==checkId){
     result.kind=result.candidates?.length?'candidates':'reject';
     result.reason='La capture finale ne confirme pas les trois lectures. Vérifie la carte.';
   }
+  const detected=result.detected||language;
+  showLanguages(result);
   const elapsed=Math.round(performance.now()-before);
   $('#title').textContent=({strong:'Correspondance forte',candidates:'À confirmer',reject:'Carte non reconnue'})[result.kind]||'Résultat';
-  $('#detail').textContent=[demo&&checkId?demo.report(strongId(result)):'',result.reason,elapsed+' ms hors initialisation',language==='ja'?'Catalogue japonais partiel':''].filter(Boolean).join(' · ');
+  $('#detail').textContent=[demo&&checkId?demo.report(strongId(result)):'',result.reason,elapsed+' ms hors initialisation',detected==='ja'?'Catalogue japonais partiel':''].filter(Boolean).join(' · ');
   const list=$('#list');
   list.replaceChildren();
   if(result.kind!=='reject'&&result.preview?.data&&result.candidates?.length){
@@ -542,7 +573,7 @@ async function scan(){
     list.append(compare);
   }
   if(folio&&result.kind!=='reject'&&result.candidates?.length){
-    folio.result(list,result.candidates,language,()=>dialog.close());
+    folio.result(list,result.candidates,detected,()=>dialog.close());
     return;
   }
   if(result.kind!=='reject')for(const c of (result.candidates||[])){
@@ -556,7 +587,7 @@ async function scan(){
     }
     const label=document.createElement('div'),meta=document.createElement('small');
     label.textContent=c.name;
-    meta.textContent=[c.setName||c.setId,c.printedNumber||c.localId,c.unverified?'Référence non vérifiée':'',c.referenceLang&&c.referenceLang!==language?'Image de référence en '+c.referenceLang.toUpperCase():''].filter(Boolean).join(' · ');
+    meta.textContent=[c.setName||c.setId,c.printedNumber||c.localId,c.unverified?'Référence non vérifiée':'',c.referenceLang&&c.referenceLang!==detected?'Image de référence en '+c.referenceLang.toUpperCase():''].filter(Boolean).join(' · ');
     label.append(meta);
     row.append(label);
     list.append(row);
@@ -599,7 +630,7 @@ async function run(getSource,id=''){
   if(busy)return;
   disarm();
   markGlare(null);companion=null;
-  checkId=id;
+  forced='';checkId=id;
   busy=true;
   controls();
   try{
@@ -854,7 +885,7 @@ controls();
 if(document.getElementById?.('binder')){
  import('./folio.js?v=3').then(module=>{
   folio=module;
-  folio.init(closeCamera,()=>lang.value);
+  folio.init(closeCamera,()=>lang.value==='auto'?lastDetected:lang.value);
   controls();
  }).catch(()=>{status.textContent='Interface indisponible. Recharge la page.'});
 }

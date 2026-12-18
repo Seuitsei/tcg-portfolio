@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict');
+const {decide,rank}=require('../v3/scanner/languages.js');
+const query=new Int8Array(216).fill(10), db=new Int8Array(432);
+db.set(query,216);
+assert.deepEqual(rank(db,[new Int8Array(216).fill(-10),query]),{index:1,distance:0});
+const row=(code,distance,matches)=>({code,distance,checked:matches!==undefined,matches,coverage:.6,ratio:.8});
+assert.deepEqual(decide([row('ja',.04),row('en',.2)]),{code:'ja',sure:true});
+assert.equal(decide([row('fr',.11,70),row('en',.12)]).sure,false);
+assert.equal(decide([row('fr',.11,70),row('en',.12,71)]).sure,false);
+assert.deepEqual(decide([row('fr',.11,50),row('en',.12,75),row('ja',.4)]),{code:'en',sure:true});
+console.log('Language routing OK');

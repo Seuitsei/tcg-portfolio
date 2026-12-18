@@ -57,3 +57,17 @@ Commande de vérification sous Bash et Node 24 :
 ```sh
 node --test tests/{auto-v2,catalog-v2,frame-quality,rank-vectors,lab,pack-v2,queue-v2}.cjs tests/{compare-v2,demo-v2,editions-v2}.mjs
 ```
+
+### Mesures du 18 décembre 2026 pendant le développement de 02.8
+
+Chromium sans GPU, images TCGdex, cinq transformations par référence. Le lot français et le lot japonais ont été mesurés avant la dernière modification du tri des alternatives. Le lot anglais a été lancé séparément avec la comparaison des rééditions activée. Le tri des alternatives ne change pas la tête du classement.
+
+| Langue | Nette | Inclinée | Faible lumière | Reflet | Masquée | En tête | Fortes correctes | Fortes erronées |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| FR | 8 | 7 | 7 | 5 | 8 | 35/45 | 12 | 0 |
+| JP | 5 | 6 | 6 | 4 | 6 | 27/30 | 12 | 0 |
+| EN | 7 | 9 | 8 | 4 | 8 | 36/45 | 12 | 0 |
+
+Les trois fonds vides ont été rejetés. Aucun essai ignoré. Sur les 120 vues, 98 bonnes réponses en tête, dont 36 fortes. Seulement 13 sur 24 avec reflet. Les mesures ne représentent ni 120 cartes indépendantes ni un taux de réussite sur téléphone. Les tests Auto sur vidéo simulée, mouvement compris, ont pris 5,2 s en français, 7,5 s en japonais et 6,3 s en anglais. La reprise manuelle a fonctionné dans les trois langues.
+
+Cas à reprendre : Chenipan g1-3 et xy2-1 en français, sv02-004 et sv04.5-001 en anglais. Le second essai ciblé de g1-3 après tri des alternatives retrouve la bonne édition dans les cinq listes, dont une seule en tête. Priorités suivantes : fiabiliser le recadrage avec reflet, comparer les zones du numéro et du logo sur les rééditions, élargir les séries japonaises et mesurer sur des photos indépendantes. Ne pas assouplir les conditions Auto à partir de ces seules données.

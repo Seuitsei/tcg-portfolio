@@ -81,6 +81,7 @@ function prepareLabel(){
 }
 async function openLibrary(){
   if(busy||opening)return;
+  endSeries();
   disarm();
   const key=lang.value;
   $('#library-title').textContent='Catalogue · '+({auto:'FR / JP / EN',fr:'FR',ja:'JP',en:'EN'})[key];
@@ -155,9 +156,31 @@ function disarm(message=idleStatus){
   abortRequest?.();
   auto.setAttribute('aria-pressed','false');
   status.textContent=message;
+  if(batching)seriesLabel();
 }
+const series=$('#series'),seriesInfo=$('#seriesInfo');
+let batching=false,added=0,previousKey='',blockedFrame=null,lastSample=null;
+function seriesLabel(){
+  series.setAttribute('aria-pressed',String(batching));
+  seriesInfo.hidden=!batching;
+  seriesInfo.textContent=added+' ajout'+(added===1?'':'s')+' · '+(blockedFrame?'Change de carte ou déclenche à la main':armed?'Présente une carte':'En pause · utilise le déclencheur');
+}
+function endSeries(){
+  batching=false;added=0;previousKey='';blockedFrame=lastSample=null;
+  seriesLabel();
+}
+series.onclick=()=>{
+  if(!track||busy||simulation)return;
+  disarm();
+  if(batching){endSeries();status.textContent=idleStatus;return}
+  batching=true;arm();
+};
 auto.onclick=()=>{
-  if(armed){disarm();return}
+  if(batching){disarm();endSeries()}
+  else if(armed){disarm();return}
+  arm();
+};
+function arm(){
   if(!track||busy)return;
   demo?.begin();
   armed=true;
@@ -165,10 +188,11 @@ auto.onclick=()=>{
   misses=ambiguous=0;
   lastTime=-1;
   clearSequence();
-  auto.setAttribute('aria-pressed','true');
-  status.textContent='Auto · stabilise la carte';
+  auto.setAttribute('aria-pressed',String(!batching));
+  if(batching)seriesLabel();
+  status.textContent=blockedFrame?'En attente de la prochaine carte':'Auto · stabilise la carte';
 };
-lang.onchange=()=>{disarm();try{localStorage.setItem('tcg:scan-language',lang.value)}catch{}};
+lang.onchange=()=>{disarm();endSeries();try{localStorage.setItem('tcg:scan-language',lang.value)}catch{}};
 try{const saved=localStorage.getItem('tcg:scan-language');if(!simulation&&['auto','fr','ja','en'].includes(saved))lang.value=saved}catch{}
 // Also watch local changes such as a hand covering a corner.
 function changed(a,b){
@@ -196,6 +220,13 @@ function strongId(result){
   return result.kind==='strong'&&!first?.unverified&&!(result.referenceFailures?.length)?first?.id||'':'';
 }
 function observe(sample,advice){
+  if(batching){
+    lastSample=sample.data;
+    if(blockedFrame){
+      if(!changed(blockedFrame,lastSample))return;
+      blockedFrame=null;seriesLabel();clearSequence();
+    }
+  }
   if(!armed)return;
   const now=performance.now();
   if(focusing||now<settleUntil){clearSequence();return}
@@ -211,7 +242,7 @@ function observe(sample,advice){
     if(anchor&&confirmed)demo?.onMotion();
     clearSequence();
     anchor=sample.data;
-    if(!checking)status.textContent='Auto · stabilise la carte';
+    if(!checking)status.textContent=blockedFrame?'En attente de la prochaine carte':'Auto · stabilise la carte';
     return;
   }
   if(confirmed===3){
@@ -239,6 +270,11 @@ async function checkPreview(token,sequence){
     const result=await request('analyse',{image,manual:false,camera:true,independent:true},[image.data.buffer]);
     if(epoch!==token||sequence!==motion)return;
     const id=readingKey(result);
+    if(batching&&id&&id===previousKey){
+      blockedFrame=anchor;clearSequence();seriesLabel();
+      status.textContent='Même carte détectée';
+      return;
+    }
     if(!id||(expected&&expected!==id)){
       clearSequence();
       const variants=result.kind==='candidates'&&result.candidates?.length>1;
@@ -265,6 +301,8 @@ function controls(){
   if(folio)folio.camera(!!stream,busy,opening);
   if(library)$('#catalog').disabled=busy||opening;
   auto.disabled=busy||!track;
+  series.hidden=simulation||!track;
+  series.disabled=busy||!track;
   start.hidden=!!stream||busy;
   start.disabled=opening;
   stop.disabled=!stream;
@@ -312,6 +350,7 @@ async function requestFocus(active,point){
   }
 }
 function closeCamera(){
+  endSeries();
   markGlare(null);
   settleUntil=retryAt=0;focusing=false;
   clearTimeout(focusTimer);
@@ -573,7 +612,13 @@ async function scan(){
     list.append(compare);
   }
   if(folio&&result.kind!=='reject'&&result.candidates?.length){
-    folio.result(list,result.candidates,detected,()=>dialog.close());
+    if(batching&&!previousKey)previousKey=readingKey(result);
+    folio.result(list,result.candidates,detected,saved=>{
+      const stay=batching&&!!track;
+      if(stay)added+=saved.qty;
+      dialog.close();
+      return stay;
+    },batching);
     return;
   }
   if(result.kind!=='reject')for(const c of (result.candidates||[])){
@@ -611,6 +656,7 @@ async function analyseStill(){
     retry.hidden=false;
     status.textContent='Analyse interrompue';
   }finally{pending(false)}
+  $('#again').textContent=batching?'Passer cette carte':'Reprendre le scan';
   dialog.showModal();
 }
 function reset(){
@@ -625,9 +671,14 @@ function reset(){
   hint.textContent=track?'Aligne la carte avec les quatre coins':simulation?'Simulation · sélectionne une langue':'Une seule carte, bien éclairée';
   status.textContent=idleStatus;
   controls();
+  if(batching&&track)arm();
 }
 async function run(getSource,id=''){
   if(busy)return;
+  if(batching){
+    previousKey=id;
+    blockedFrame=lastSample;
+  }
   disarm();
   markGlare(null);companion=null;
   forced='';checkId=id;
@@ -858,7 +909,7 @@ async function captureCard(){
   return [best,[0,0,best.width,best.height]];
 }
 snap.onclick=()=>run(captureCard);
-$('#album').onclick=()=>$('#file').click();
+$('#album').onclick=()=>{if(batching){disarm();endSeries()}$('#file').click()};
 $('#file').onchange=e=>{
   const file=e.target.files[0];
   e.target.value='';
@@ -883,7 +934,7 @@ dialog.onclose=()=>{
 controls();
 
 if(document.getElementById?.('binder')){
- import('./folio.js?v=3').then(module=>{
+ import('./folio.js?v=317').then(module=>{
   folio=module;
   folio.init(closeCamera,()=>lang.value==='auto'?lastDetected:lang.value);
   controls();

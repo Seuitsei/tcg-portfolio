@@ -60,27 +60,43 @@ function show(c){
  $('sheet').showModal();$('sheet').scrollTop=0;
  detail($('content'),c,()=>$('sheet').close());
 }
-export function result(list,cards,lang,close){
+export function result(list,cards,lang,close,batch=false){
  const input=document.createElement('select'),box=document.createElement('div');
  input.setAttribute('aria-label','Carte proposée');input.className='pick';
  cards.forEach((c,i)=>input.add(new Option((i+1)+'. '+c.name+' · '+meta({...c,lang})+(c.unverified?' · à vérifier':''),String(i))));
  if(cards.length>1)list.prepend(input);
  list.append(box);
- input.onchange=()=>detail(box,{...cards[input.selectedIndex],lang},close);
+ input.onchange=()=>detail(box,{...cards[input.selectedIndex],lang},close,batch);
  input.onchange();
 }
-function detail(root,c,close){
+function detail(root,c,close,batch=false){
  const token=++serial;
  let data,choices=[],choice,loaded=false;
  const editing=!!c.uid;
  root.innerHTML=`<div class="identity">${thumbnail(c)}<div><small class="meta"></small><h2>${esc(c.name)}</h2><strong class="quote" aria-live="polite">…</strong><small class="caption">Recherche de la cote…</small></div></div>
  <div class="variant"></div><div class="source"></div><div class="links"></div>
+ <div class="duplicate" hidden><span></span><label><input type="checkbox"> Ajouter un autre exemplaire</label></div>
  <form class="save"><label>Quantité<input name="qty" type="number" min="1" max="999" required value="${esc(c.qty||1)}"></label><label>Achat unitaire (€)<input name="cost" inputmode="decimal" placeholder="Facultatif" value="${esc(c.buy??'')}"></label>
- <div class="error" role="alert"></div><button class="primary">${editing?'Enregistrer':'Ajouter au classeur'}</button></form>
+ <div class="error" role="alert"></div><button class="primary">${editing?'Enregistrer':batch?'Ajouter et continuer':'Ajouter au classeur'}</button></form>
  <details ${editing?'open':''}><summary>Historique des prix</summary><div class="history"></div></details>
  ${editing?'<button class="remove">Retirer du classeur</button>':''}`;
  const at=s=>root.querySelector(s),form=at('form');
  const item={...c};
+ const warning=at('.duplicate'),confirmCopy=at('.duplicate input');
+ let warned='';
+ function duplicates(db,record){
+  if(editing)return true;
+  const own=db.cards.filter(x=>x.lang===record.lang&&x.id===record.id);
+  const same=own.filter(x=>identity(x)===identity(record));
+  const count=rows=>rows.reduce((n,x)=>n+Number(x.qty||1),0);
+  const signature=JSON.stringify([identity(record),count(own),count(same)]);
+  if(signature!==warned){warned=signature;confirmCopy.checked=false}
+  warning.hidden=!own.length;
+  const requireCopy=!!same.length||own.some(x=>!x.variant||!record.variant);
+  at('.duplicate label').hidden=!requireCopy;
+  at('.duplicate span').textContent='Déjà au classeur · '+count(own)+' au total'+(same.length&&record.variant?' dont '+count(same)+' avec cette finition':requireCopy?' · finition à vérifier':' · autre finition');
+  return !requireCopy||confirmCopy.checked;
+ }
  function update(){
   at('.error').textContent='';
   const version=choice?.key??c.variant??'';
@@ -93,7 +109,9 @@ function detail(root,c,close){
      at('.error').textContent='Impossible de conserver ce relevé.';
     if(current==='binder')render();
    }
-   rows=read().history[identity(record)]||[];
+   const db=read();
+   duplicates(db,record);
+   rows=db.history[identity(record)]||[];
   }catch{at('.error').textContent='Stockage local inaccessible.'}
   const cached=rows.at(-1);
   const recent=cached&&(!choice?.price||cached.date>choice.date);
@@ -154,6 +172,8 @@ function detail(root,c,close){
   if(!loaded)return fail('Chargement en cours…');
   if(choices.length>1&&!choice&&!c.variant)return fail('Choisis la finition de ta carte.');
   const saved={...item,uid:c.uid||uid(),qty,buy:cost,variant:choice?.key||c.variant||'',label:choice?.label||c.label||'À préciser'};
+  try{if(!duplicates(read(),saved))return fail('Confirme le doublon en cochant la case ci-dessus.')}
+  catch{return fail('Stockage local inaccessible.')}
   if(!write(db=>{
    if(editing){
     const i=db.cards.findIndex(x=>x.uid===c.uid);
@@ -162,7 +182,7 @@ function detail(root,c,close){
    }else db.cards.unshift(saved);
    addPoint(db,saved,choice);
   }))return fail('Enregistrement impossible. Rouvre la fiche et réessaie.');
-  form.querySelector('button').disabled=true;close();tab('binder');toast(editing?'Modifications enregistrées':'Carte ajoutée au classeur');
+  form.querySelector('button').disabled=true;if(close(saved)===true)return;tab('binder');toast(editing?'Modifications enregistrées':'Carte ajoutée au classeur');
  };
  if(editing)at('.remove').onclick=()=>{
   if(confirm('Retirer cette ligne du classeur ?')){if(write(db=>{db.cards=db.cards.filter(x=>x.uid!==c.uid)})){close();render()}}

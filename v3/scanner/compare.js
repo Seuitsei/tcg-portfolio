@@ -13,7 +13,7 @@ export function matchingEditions(cards,input){
  });
 }
 // On-demand comparison. Pixels stay in memory only while the result is open.
-export function compareCards(preview,candidates,initial=0){
+export function compareCards(preview,candidates,initial=0,onSelect=null){
  if(!preview?.data||!candidates.length)return;
  const dialog=document.createElement('dialog');
  dialog.className='compare-dialog';
@@ -32,7 +32,8 @@ export function compareCards(preview,candidates,initial=0){
   <small role="status"></small>
  </div>
  <p class="edition" aria-live="polite"></p>
- <div class="compare-nav"><button type="button">Précédente</button><span></span><button type="button">Suivante</button></div>`;
+ <div class="compare-nav"><button type="button">Précédente</button><span></span><button type="button">Suivante</button></div>
+ <button type="button" class="use" hidden style="width:100%;margin-top:12px;background:#bcff78;color:#101215;font-weight:650">Choisir cette édition</button>`;
  const $=s=>dialog.querySelector(s),all=s=>dialog.querySelectorAll(s);
  const canvas=$('canvas'),views=all('.viewport'),ref=views[1];
  canvas.width=preview.width;canvas.height=preview.height;
@@ -55,7 +56,9 @@ export function compareCards(preview,candidates,initial=0){
  function show(index){
   pos=index;
   const c=candidates[pos];
-  $('.edition').textContent=[c.name,c.setName,c.id,c.printedNumber,c.referenceLang?.toUpperCase(),c.unverified?'Non vérifiée':''].filter(Boolean).join(' · ');
+  const printed=c.printedNumber||c.localId||'';
+  const display=printed&&!String(printed).includes('/')&&c.total&&c.setId!=='cel25cc'?printed+'/'+c.total:printed;
+  $('.edition').textContent=[c.name,c.setName,c.id,display, c.referenceLang?.toUpperCase(),c.unverified?'Non vérifiée':''].filter(Boolean).join(' · ');
   $('.compare-nav span').textContent=(pos+1)+' / '+candidates.length;
   prev.disabled=pos===0;next.disabled=pos===candidates.length-1;
   ref.textContent='Image indisponible';
@@ -72,10 +75,16 @@ export function compareCards(preview,candidates,initial=0){
   img.src=c.image+(/\.(png|jpe?g|webp)$/i.test(c.image)?'':'/low.webp');
  }
  $('.exit').onclick=()=>dialog.close();
- const input=$('.lookup input'),notice=$('.lookup small');
+ const input=$('.lookup input'),notice=$('.lookup small'),use=$('.use');
+ use.hidden=!onSelect||candidates.length<2;
+ use.onclick=()=>{
+  if(!onSelect||use.disabled)return;
+  onSelect(pos);dialog.close();
+ };
  $('.lookup').hidden=candidates.length<2;
  input.oninput=()=>{
   const hits=matchingEditions(candidates,input.value);
+  use.disabled=!!input.value.trim()&&hits.length!==1;
   if(!input.value.trim()){notice.textContent='';show(initial);return}
   if(hits.length===1){
    show(hits[0]);
@@ -84,7 +93,7 @@ export function compareCards(preview,candidates,initial=0){
    notice.textContent=hits.length?hits.length+' propositions possibles. Compare les logos.':'Aucun numéro correspondant parmi les propositions affichées.';
   }
  };
- function navigate(index){input.value='';notice.textContent='';show(index)}
+ function navigate(index){use.disabled=false;input.value='';notice.textContent='';show(index)}
  prev.onclick=()=>navigate(pos-1);next.onclick=()=>navigate(pos+1);
  minus.onclick=()=>scale(zoom-1);plus.onclick=()=>scale(zoom+1);
  dialog.onclose=()=>{canvas.width=0;dialog.remove()};

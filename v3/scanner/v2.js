@@ -478,7 +478,7 @@ async function prepareEngine(){
   if(!engine||language!==lang.value){
     engine?.terminate();
     engine=null;
-    engine=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=312');
+    engine=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=314');
     language=lang.value;
     if(!armed&&!preloading)hint.textContent='Préparation du catalogue…';
     status.textContent='Chargement des références…';
@@ -495,7 +495,7 @@ async function scan(){
   hint.textContent='Analyse de la carte…';
   status.textContent='Recherche des correspondances…';
   const before=performance.now();
-  const analyse=image=>request('analyse',{image,manual:true,camera:cameraStill,alreadyCropped:false,independent:true},[image.data.buffer]);
+  const analyse=image=>request('analyse',{image,manual:true,camera:cameraStill,imported:!cameraStill,alreadyCropped:false,independent:true},[image.data.buffer]);
   let result=await analyse(image);
   if(result.kind==='reject'&&cameraStill&&!checkId&&companion){
     const second=companion;companion=null;
@@ -528,8 +528,15 @@ async function scan(){
     compare.textContent=result.combined?'Comparer la vue combinée':result.candidates.length>1?'Comparer les cartes ('+result.candidates.length+')':'Comparer avec ma photo';
     compare.onclick=async()=>{
       try{
-        const {compareCards}=await import('./compare.js?v=2');
-        if(dialog.open&&compare.isConnected)compareCards(result.preview,result.candidates);
+        const {compareCards}=await import('./compare.js?v=314');
+        if(dialog.open&&compare.isConnected){
+          const pick=list.querySelector('select.pick');
+          compareCards(result.preview,result.candidates,pick?.selectedIndex??0,pick?index=>{
+            if(!pick.isConnected||index===pick.selectedIndex)return;
+            pick.selectedIndex=index;
+            pick.dispatchEvent(new Event('change'));
+          }:null);
+        }
       }catch{compare.textContent='Comparaison indisponible · réessayer'}
     };
     list.append(compare);

@@ -122,7 +122,7 @@ go.onclick=async()=>{
  $("#metrics").hidden=true;
  const job=active={controller:new AbortController()};
  const batch=$('#batch'),locale=lang.value;
- const report={version:'3.1.0',protocol:'v31-7',engine:'2.9',browser:navigator.userAgent,series:challenge?'additional':batch.checked?'extended':'quick',language:locale,source:'TCGdex / vues simulées',started:new Date().toISOString(),rows:[]};
+ const report={version:'3.1.4',protocol:'v31-7',engine:'3.1.4',browser:navigator.userAgent,series:challenge?'additional':batch.checked?'extended':'quick',language:locale,source:'TCGdex / vues simulées',started:new Date().toISOString(),rows:[]};
  $('#report').hidden=true;
  const paths=locale==='ja'?['S/S12a/001','S/S12a/050','S/S12a/100','S/S12a/150','S/S12a/200']:
    ['base/base1/5','base/base1/25','xy/g1/3','xy/xy2/1','sv/sv02/004','sv/sv04.5/001','swsh/swsh1/1','sv/sv01/001'];
@@ -137,7 +137,7 @@ go.onclick=async()=>{
  draw(0);state.textContent='Préparation du moteur…';
  let ok=0,wrong=0,strong=0,seen=0,skipped=0,photo,blank=false;
  try{
-  job.worker=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=2.9');
+  job.worker=new Worker('scanner/worker.js?jp=20261010&editions=1&glare=1&v=314');
   const initStart=performance.now();
   const summary=await request(job,'init',{lang:locale});
   report.initMs=Math.round(performance.now()-initStart);report.catalog=summary.count;
@@ -185,7 +185,7 @@ go.onclick=async()=>{
      button.textContent='Comparer les images';
      button.onclick=async()=>{
       try{
-       const {compareCards}=await import('./compare.js?v=2');
+       const {compareCards}=await import('./compare.js?v=314');
        if(button.isConnected)compareCards(result.preview,result.candidates);
       }catch{button.textContent='Comparaison indisponible · réessayer'}
      };

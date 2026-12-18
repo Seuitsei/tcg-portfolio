@@ -41,6 +41,28 @@
   }
   return selected;
  }
+ // Compare two adjacent printed fields with the same registration.
+ // An occluded number or a disagreement between fields cannot promote a rival.
+ function fields(query,a,b){
+  const A=[17,331,25,11],B=[42,331,31,11];
+  const refs=[a,b].map(img=>[A,B].map(rect=>patch(img,...rect,0,0)));
+  if(refs.flat().some(p=>!p))return -1;
+  const sep=refs[0].map((p,i)=>1-correlation(p,refs[1][i]));
+  if(Math.max(...sep)<.065||Math.min(...sep)<.015)return -1;
+  let best=-1,matched=null;
+  for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){
+   const q=[A,B].map(rect=>patch(query,...rect,dx,dy));
+   if(!q[0]||!q[1])continue;
+   const scores=refs.map(pair=>pair.map((p,i)=>correlation(p,q[i])));
+   const fit=Math.max(...scores.map(([x,y])=>x+y));
+   if(fit>best){best=fit;matched=scores}
+  }
+  if(!matched||best<1.38)return -1;
+  const [l,r]=matched,d=l.map((x,i)=>(x-r[i])/sep[i]);
+  if(d[0]*d[1]<=0||Math.min(...d.map(Math.abs))<.12||Math.abs(d[0]+d[1])<.9)return -1;
+  const winner=d[0]>0?0:1;
+  return Math.min(...matched[winner])>=.55?winner:-1;
+ }
  function choose(query,a,b){
   if(![query,a,b].every(v=>v?.length===width*height*4))return -1;
   let winner=-1;
@@ -60,7 +82,9 @@
    if(winner!==-1&&winner!==choice)return -1;
    winner=choice;
   }
-  return winner;
+  const cross=fields(query,a,b);
+  if(winner>=0&&cross>=0&&winner!==cross)return -1;
+  return winner>=0?winner:cross;
  }
  root.ScannerPrintDetail={choose};
  if(typeof module!=='undefined')module.exports=root.ScannerPrintDetail;

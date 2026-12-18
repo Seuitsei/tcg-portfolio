@@ -3,7 +3,7 @@ importScripts('vision.js?v=312','reference-packs.js?v=20261217-27','detail-index
 const JAPANESE_TEST=typeof location!=='undefined'&&new URLSearchParams(location.search).get('jp')==='20261010',JP_ROOT=JAPANESE_TEST?'data/japanese-test/':'data/';
 const CHECK_REPRINTS=typeof location!=='undefined'&&new URLSearchParams(location.search).get('editions')==='1';
 const CHECK_GLARE=typeof location!=='undefined'&&new URLSearchParams(location.search).get('glare')==='1';
-if(CHECK_GLARE)importScripts('glare.js?v=1','print-detail.js?v=1');
+if(CHECK_GLARE)importScripts('glare.js?v=1','print-detail.js?v=314');
 const DATA_VERSION=JAPANESE_TEST?'20261010-jp3':'20261009-11',packedReferences=new Map(),packedLoads=new Map(),packedSizes=new Map();let referencePacks=new Map(),packedBytes=0;
 let preparedRecovered=new Set();
 let detailSpec=null,detailIndex=null,detailLoad=null;
@@ -237,18 +237,42 @@ async function comparePrints(card,candidates,entry,rivals){
  if(close.length!==1)return false;
  const index=candidates.findIndex(c=>c.id===close[0].id);
  if(index<1||candidates[index].unverified||!(candidates[index].inliers>=8))return false;
- const pair=[entry,close[0]];
- // The Japanese reference packs may point to sites without CORS pixel access.
- if(pair.some(c=>!c.image?.startsWith('https://assets.tcgdex.net/')||
-    (c.referenceLang&&c.referenceLang!==lang)))return false;
+ const pair=[entry,close[0]].map(c=>{
+  if(c.referenceLang&&c.referenceLang!==lang)return null;
+  if(c.image?.startsWith('https://assets.tcgdex.net/'))return c;
+  if(lang!=='ja'||!c.image?.startsWith('https://www.pokemon-card.com/')||
+    !/^(?:SV|S)\d+[a-zA-Z]*$/.test(c.setId)||!/^\d+$/.test(c.localId))return null;
+  const era=c.setId.startsWith('SV')?'SV':'S';
+  return {...c,image:'https://assets.tcgdex.net/ja/'+era+'/'+c.setId+'/'+c.localId,alternate:true};
+ });
+ if(pair.some(c=>!c))return false;
  const refs=await Promise.allSettled(pair.map(printReference));
  checkAnalysis();
  if(refs.some(r=>r.status!=='fulfilled'))return false;
+ // Verify alternative source against the local catalogue descriptor before using it.
+ for(let i=0;i<2;i++)if(pair[i].alternate){
+  const mat=engine.matFromArray(V.HEIGHT,V.WIDTH,engine.CV_8UC4,refs[i].value);
+  try{if(V.vectorDistance(V.descriptor(engine,mat),pair[i].v)>.16)return false}
+  finally{mat.delete()}
+ }
  const choice=ScannerPrintDetail.choose(card.data,refs[0].value,refs[1].value);
  if(choice===1)candidates.unshift(...candidates.splice(index,1));
  return choice!==-1;
 }
 async function analyse(data){
+ // Only try the whole image for manual imports near the physical card ratio.
+ if(data.imported&&data.manual&&!data.camera&&!data.alreadyCropped&&
+    Math.abs(data.image.width/data.image.height-63/88)<.035){
+  const full=await analyseView({...data,alreadyCropped:true});
+  const first=full.candidates?.[0];
+  if(full.kind!=='reject'&&first?.inliers>=20&&first.coverage>=.18&&first.ratio>=.53&&first.distance<=.36){
+   return {...full,reason:'Image sans marge. '+full.reason};
+  }
+  checkAnalysis();
+ }
+ return analyseView(data);
+}
+async function analyseView(data){
  await analysisCheckpoint();
  // Fresh evidence for previews and still verification; never reuse a located identity.
  if(data.independent){located=null;lastLocate=-Infinity;}

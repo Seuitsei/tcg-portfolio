@@ -115,7 +115,7 @@ if(library){
 const auto=$('#auto')||document.createElement('button');
 let lastObserved=0,abortPreview=null;
 let armed=false,epoch=0,motion=0,anchor,steady=0,lastTime=-1;
-let cameraStill=false;
+let cameraStill=false,companion=null;
 let expected='',confirmed=0,misses=0,ambiguous=0,checking=false,checkId='';
 function clearSequence(){
   motion++;
@@ -284,6 +284,7 @@ async function requestFocus(active,point){
   }
 }
 function closeCamera(){
+  markGlare(null);
   settleUntil=retryAt=0;focusing=false;
   clearTimeout(focusTimer);
   disarm();
@@ -494,7 +495,24 @@ async function scan(){
   hint.textContent='Analyse de la carte…';
   status.textContent='Recherche des correspondances…';
   const before=performance.now();
-  const result=await request('analyse',{image,manual:true,camera:cameraStill,alreadyCropped:false,independent:true},[image.data.buffer]);
+  const analyse=image=>request('analyse',{image,manual:true,camera:cameraStill,alreadyCropped:false,independent:true},[image.data.buffer]);
+  let result=await analyse(image);
+  if(result.kind==='reject'&&cameraStill&&!checkId&&companion){
+    const second=companion;companion=null;
+    try{
+      const primary=still.getContext('2d').getImageData(0,0,still.width,still.height);
+      const alternate=second.getContext('2d').getImageData(0,0,second.width,second.height);
+      if(recoverLight(primary,alternate)){
+        status.textContent='Vérification des zones réfléchissantes…';
+        const recovered=await analyse(primary);
+        if(recovered.kind!=='reject'&&recovered.candidates?.length){
+          result={...recovered,kind:'candidates',reason:'Deux vues combinées pour réduire les reflets. Vérifie le numéro et la finition.',combined:true};
+        }
+      }
+    }catch(error){if(error.name==='AbortError')throw error}
+    finally{second.width=second.height=0}
+  }
+  if(companion){companion.width=companion.height=0;companion=null}
   if(checkId&&strongId(result)!==checkId){
     result.kind=result.candidates?.length?'candidates':'reject';
     result.reason='La capture finale ne confirme pas les trois lectures. Vérifie la carte.';
@@ -507,7 +525,7 @@ async function scan(){
   if(result.kind!=='reject'&&result.preview?.data&&result.candidates?.length){
     const compare=document.createElement('button');
     compare.className='compare-action';
-    compare.textContent=result.candidates.length>1?'Comparer les cartes ('+result.candidates.length+')':'Comparer avec ma photo';
+    compare.textContent=result.combined?'Comparer la vue combinée':result.candidates.length>1?'Comparer les cartes ('+result.candidates.length+')':'Comparer avec ma photo';
     compare.onclick=async()=>{
       try{
         const {compareCards}=await import('./compare.js?v=2');
@@ -560,6 +578,7 @@ async function analyseStill(){
 function reset(){
   $('#list').replaceChildren();
   if(demo)closeCamera();
+  companion=null;
   checkId='';
   busy=false;
   still.hidden=true;
@@ -572,6 +591,7 @@ function reset(){
 async function run(getSource,id=''){
   if(busy)return;
   disarm();
+  markGlare(null);companion=null;
   checkId=id;
   busy=true;
   controls();
@@ -586,9 +606,89 @@ async function run(getSource,id=''){
   }
 }
 // An exposed, detailed frame outranks a darker or clipped one even with fewer edges.
+// Look for clusters of clipped pixels in the guide, not isolated white lettering.
+function highlight({data,width,height}){
+  const cols=6,rows=8,counts=new Uint16Array(cols*rows);
+  let peak=0,at=0,total=0;
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const i=4*(y*width+x);
+    if(data[i]<249||data[i+1]<249||data[i+2]<249)continue;
+    const k=Math.floor(y*rows/height)*cols+Math.floor(x*cols/width);
+    total++;
+    if(++counts[k]>peak){peak=counts[k];at=k}
+  }
+  const fraction=total/(width*height);
+  if(fraction<.007||fraction>.35||peak<width*height*.42/(cols*rows))return null;
+  const x=(at%cols+.5)/cols,y=(Math.floor(at/cols)+.5)/rows;
+  return {x,y,fraction,zone:y<.33?'en haut':y>.67?'en bas':x<.34?'à gauche':x>.66?'à droite':'au centre'};
+}
+function markGlare(spot){
+  const el=document.getElementById?.('shine');
+  if(!el)return;
+  el.hidden=!spot;
+  if(spot){
+    el.style.left=(8+84*spot.x)+'%';
+    el.style.top=(8+84*spot.y)+'%';
+  }
+}
+// Only replace clipped highlights that moved between two nearly identical
+// frames. Both frames must show matching texture outside the highlights.
+function recoverLight(base,other){
+  const {width:w,height:h,data:a}=base,b=other.data;
+  if(w!==other.width||h!==other.height||w<100||h<100)return false;
+  const white=(d,i)=>d[i]>=245&&d[i+1]>=245&&d[i+2]>=245;
+  const left=Math.round(w*.16),top=Math.round(h*.16);
+  // Exclude the soft halo around each saturated core from alignment scoring.
+  // Never synthesize colours; only sample the corresponding pixel of the other frame.
+  const cell=Math.max(4,Math.round(w/20)),cols=Math.ceil(w/cell),rows=Math.ceil(h/cell);
+  const mask=new Uint8Array(cols*rows);
+  for(let y=top;y<h-top;y+=cell)for(let x=left;x<w-left;x+=cell){
+    let count=0;
+    for(let v=y;v<Math.min(y+cell,h-top);v+=2)for(let u=x;u<Math.min(x+cell,w-left);u+=2){
+      const i=4*(v*w+u);
+      if(white(a,i)!==white(b,i))count++;
+    }
+    if(count<cell*cell*.06)continue;
+    const cx=Math.floor((x-left)/cell),cy=Math.floor((y-top)/cell);
+    for(let v=Math.max(0,cy-1);v<=cy+1&&v<rows;v++)
+      for(let u=Math.max(0,cx-1);u<=cx+1&&u<cols;u++)mask[v*cols+u]=1;
+  }
+  const inHalo=(x,y)=>mask[Math.floor((y-top)/cell)*cols+Math.floor((x-left)/cell)];
+  let used=0,diff=0,edges=0,bad=0,changed=0;
+  for(let y=top;y<h-top;y+=2)for(let x=left;x<w-left;x+=2){
+    const i=4*(y*w+x);
+    if(white(a,i)||white(b,i)){
+      if(white(a,i)&&Math.max(b[i],b[i+1],b[i+2])<228)changed++;
+      continue;
+    }
+    if(inHalo(x,y))continue;
+    const delta=Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2]));
+    diff+=delta;used++;
+    if(Math.abs(a[i+1]-a[i+5])>18||Math.abs(a[i+1]-a[i+4*w+1])>18){
+      edges++;if(delta>26)bad++;
+    }
+  }
+  if(used<w*h*.06||changed<used*.004||changed>w*h*.10||diff>used*9||edges<used*.006||bad>edges*.1)return false;
+  let replaced=0;
+  for(let y=top;y<h-top;y++)for(let x=left;x<w-left;x++){
+    const i=4*(y*w+x);
+    if(!inHalo(x,y)||white(b,i)||Math.min(b[i],b[i+1],b[i+2])>228)continue;
+    if(!white(a,i)){
+      if(Math.min(a[i],a[i+1],a[i+2])<145||
+         Math.min(a[i]-b[i],a[i+1]-b[i+1],a[i+2]-b[i+2])<18)continue;
+    }else{
+      // Probe only unmodified rows ahead, to exclude thin text and white specks.
+      if(!white(a,i+4*w)||!white(a,i+4)||!white(a,i+4*w+4))continue;
+    }
+    a[i]=b[i];a[i+1]=b[i+1];a[i+2]=b[i+2];replaced++;
+  }
+  return replaced>w*h*.002;
+}
 function preferFrame(old,next){
   if(!old)return true;
   if((old.advice==='ok')!==(next.advice==='ok'))return next.advice==='ok';
+  if(old.spot&&!next.spot&&next.score>=old.score*.8)return true;
+  if(!old.spot&&next.spot&&next.score<=old.score*1.25)return false;
   return next.score>old.score*1.05;
 }
 function frameQuality({data,width,height}){
@@ -620,6 +720,7 @@ function startPreview(){
   sample.width=120;sample.height=168;
   const ctx=sample.getContext('2d',{willReadFrequently:true});
   previousAdvice=null;
+  let previousSpot=null;
   previewTimer=setInterval(()=>{
     if(library?.open||busy||!track||document.hidden||video.readyState<2){adviceCount=0;if(armed)clearSequence();return}
     try{
@@ -630,6 +731,10 @@ function startPreview(){
       ctx.drawImage(video,left,top,x(box.right-dx)-left,y(box.bottom-dy)-top,0,0,120,168);
       const pixels=ctx.getImageData(0,0,120,168);
       const {advice}=frameQuality(pixels);
+      const spot=highlight(pixels);
+      const stable=spot&&previousSpot&&Math.hypot(spot.x-previousSpot.x,spot.y-previousSpot.y)<.28;
+      previousSpot=spot;
+      markGlare(stable?spot:null);
       observe(pixels,advice);
       adviceCount=advice===previousAdvice?adviceCount+1:1;
       previousAdvice=advice;
@@ -641,7 +746,9 @@ function startPreview(){
           void requestFocus(track);
         }
       }
-      if(!busy&&adviceCount>=3&&hint.textContent!==guidance[advice])hint.textContent=guidance[advice];
+      if(!busy&&stable&&advice!=='dark'){
+        hint.textContent='Reflet possible '+spot.zone+' · incline légèrement la carte';
+      }else if(!busy&&adviceCount>=3&&hint.textContent!==guidance[advice])hint.textContent=guidance[advice];
     }catch{disarm('Aperçu indisponible · utilise le bouton manuel');clearInterval(previewTimer)}
   },320);
 }
@@ -673,7 +780,7 @@ async function captureCard(){
   const ctx=sample.getContext('2d',{willReadFrequently:true});
   const deadline=performance.now()+150;
   hint.textContent='Garde la carte immobile…';
-  let winner=null;
+  let winner=null,extra=null;
   for(let n=0;n<3;n++){
     if(n){
       if(performance.now()>=deadline)break;
@@ -684,18 +791,32 @@ async function captureCard(){
     let quality;
     try{
       ctx.drawImage(video,x+width*.2,y+height*.2,width*.6,height*.6,0,0,sample.width,sample.height);
-      quality=frameQuality(ctx.getImageData(0,0,sample.width,sample.height));
+      const patch=ctx.getImageData(0,0,sample.width,sample.height);
+      quality=frameQuality(patch);
+      quality.spot=highlight(patch);
     }catch{
       if(!n)return [video,area];
       break;
     }
     // Keep the frame at shutter time when the difference is negligible.
-    if(preferFrame(winner,quality)){
+    const better=preferFrame(winner,quality);
+    if(!checkId&&winner?.spot&&quality.spot&&quality.advice!=='dark'&&quality.advice!=='soft'&&
+       Math.hypot(winner.spot.x-quality.spot.x,winner.spot.y-quality.spot.y)>.12){
+      if(!extra){
+        extra=document.createElement('canvas');
+        extra.width=best.width;extra.height=best.height;
+      }
+      const spare=extra.getContext('2d');
+      if(better)spare.drawImage(best,0,0);
+      else spare.drawImage(video,...area,0,0,best.width,best.height);
+    }
+    if(better){
       output.drawImage(video,...area,0,0,best.width,best.height);
       winner=quality;
     }
   }
   if(checkId&&winner&&winner.advice!=='ok')throw Error(guidance[winner.advice]+' · relance Auto');
+  if(extra&&winner?.spot)companion=extra;
   return [best,[0,0,best.width,best.height]];
 }
 snap.onclick=()=>run(captureCard);
